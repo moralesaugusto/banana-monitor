@@ -5,7 +5,7 @@ import {
   type AiModeSettings,
   useAiModeSettings,
   useClearAllAgentMemory,
-  useListOllamaModels,
+  useListModels,
   useTestAgentConnection,
   useUpdateAiModeSettings,
 } from '../../api/aiMode'
@@ -40,6 +40,12 @@ const inputClasses =
 
 const secondaryButton =
   'rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-fg hover:bg-fg-subtle/10 disabled:opacity-60'
+
+/** Ollama itself takes no key; another OpenAI-compatible server behind that choice may. */
+const keyHint = (provider: AgentProvider, credentialId: number | null) =>
+  credentialId ? ' (leave blank to keep current key)' : provider === 'ollama' ? ' (optional)' : ''
+const keyPickerProps = (provider: AgentProvider) =>
+  provider === 'ollama' ? { optional: true, ariaLabel: 'Stored API key' } : {}
 
 const OPENROUTER = { base_url: 'https://openrouter.ai/api/v1', model: 'nvidia/nemotron-3.5-lightning:free' }
 
@@ -132,7 +138,7 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
   const [apiKey, setApiKey] = useState('')
   const [credentialId, setCredentialId] = useState(initial.llm_credential_id)
   const [keyError, setKeyError] = useState<string | null>(null)
-  const listModels = useListOllamaModels()
+  const listModels = useListModels()
   const testConnection = useTestAgentConnection()
   const createCredential = useCreateCredential()
   const clearAllMemory = useClearAllAgentMemory()
@@ -143,6 +149,8 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
   // Choosing OpenRouter fills in its endpoint and a model; going back restores the saved Ollama values.
   function changeProvider(next: AgentProvider) {
     update.reset()
+    setApiKey('')
+    setCredentialId(next === initial.llm_provider ? initial.llm_credential_id : null)
     setLlm((d) => {
       if (next === 'openrouter' && d.llm_base_url !== OPENROUTER.base_url) {
         return { ...d, llm_provider: next, llm_base_url: OPENROUTER.base_url, llm_model: OPENROUTER.model }
@@ -162,9 +170,9 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
   async function save() {
     setKeyError(null)
     let resolvedCredentialId = credentialId
-    if (llm.llm_provider === 'openrouter' && apiKey) {
+    if (apiKey) {
       const credential = await createCredential.mutateAsync({
-        label: 'OpenRouter API key (agents)',
+        label: `${llm.llm_provider === 'openrouter' ? 'OpenRouter' : 'Model server'} API key (agents)`,
         credential_type: 'api_token',
         secret: { token: apiKey },
       })
@@ -180,7 +188,7 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
       ...llm,
       ...memory,
       cost_budget_usd: costBudget,
-      llm_credential_id: llm.llm_provider === 'openrouter' ? resolvedCredentialId : null,
+      llm_credential_id: resolvedCredentialId,
     })
     setApiKey('')
   }
@@ -237,18 +245,17 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
               <option value="openrouter">OpenRouter</option>
             </select>
           </label>
-          {llm.llm_provider === 'openrouter' && (
-            <label className="flex flex-col gap-1">
-              API key {credentialId ? '(leave blank to keep current key)' : ''}
-              <OpenRouterKeyPicker
-                inputClasses={inputClasses}
-                credentialId={credentialId}
-                onSelectCredential={setCredentialId}
-                apiKey={apiKey}
-                onChangeApiKey={setApiKey}
-              />
-            </label>
-          )}
+          <label className="flex flex-col gap-1">
+            API key{keyHint(llm.llm_provider, credentialId)}
+            <OpenRouterKeyPicker
+              inputClasses={inputClasses}
+              credentialId={credentialId}
+              onSelectCredential={setCredentialId}
+              apiKey={apiKey}
+              onChangeApiKey={setApiKey}
+              {...keyPickerProps(llm.llm_provider)}
+            />
+          </label>
           <label className="flex flex-col gap-1">
             {llm.llm_provider === 'openrouter' ? 'API base URL' : 'Ollama host'}
             <input
@@ -338,7 +345,14 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
             type="button"
             disabled={listModels.isPending}
             className={secondaryButton}
-            onClick={() => listModels.mutate({ baseUrl: llm.llm_base_url, provider: llm.llm_provider })}
+            onClick={() => 
+              listModels.mutate({
+                base_url: llm.llm_base_url,
+                provider: llm.llm_provider,
+                credential_id: credentialId,
+                api_key: apiKey || undefined,
+              })
+            }
           >
             Load models
           </button>
@@ -709,15 +723,17 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
       setBaseUrl(initial.provider === 'ollama' ? initial.base_url : '')
       setModel(initial.provider === 'ollama' ? initial.model : '')
     }
+    setApiKey('')
+    setCredentialId(next === initial.provider ? (initial.credential_id ?? null) : null)
     setProvider(next)
   }
 
   async function handleSave() {
     setError(null)
     let resolvedCredentialId = credentialId
-    if (provider === 'openrouter' && apiKey) {
+    if (apiKey) {
       const credential = await createCredential.mutateAsync({
-        label: 'OpenRouter API key',
+        label: `${provider === 'openrouter' ? 'OpenRouter' : 'Model server'} API key`,
         credential_type: 'api_token',
         secret: { token: apiKey },
       })
@@ -728,7 +744,7 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
       provider,
       base_url: baseUrl,
       model,
-      credential_id: provider === 'openrouter' ? resolvedCredentialId : null,
+      credential_id: resolvedCredentialId,
       max_tool_iterations: maxToolIterations,
       llm_timeout_seconds: timeoutSeconds,
       full_access: fullAccess,
@@ -824,18 +840,17 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
               onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
             />
           </label>
-          {provider === 'openrouter' && (
-            <label className="flex flex-col gap-1">
-              API key {credentialId ? '(leave blank to keep current key)' : ''}
-              <OpenRouterKeyPicker
-                inputClasses={inputClasses}
-                credentialId={credentialId}
-                onSelectCredential={setCredentialId}
-                apiKey={apiKey}
-                onChangeApiKey={setApiKey}
-              />
-            </label>
-          )}
+          <label className="flex flex-col gap-1">
+            API key{keyHint(provider, credentialId)}
+            <OpenRouterKeyPicker
+              inputClasses={inputClasses}
+              credentialId={credentialId}
+              onSelectCredential={setCredentialId}
+              apiKey={apiKey}
+              onChangeApiKey={setApiKey}
+              {...keyPickerProps(provider)}
+            />
+          </label>
         </div>
         <button
           type="button"

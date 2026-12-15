@@ -162,13 +162,24 @@ export function SchemaFieldsForm({ parsed, values, onChange, idPrefix, devices }
               {field.title}
               {field.required && <span className="text-red-500">*</span>}
             </span>
-            <input
-              id={id}
-              type="text"
-              className={inputClasses}
-              value={value == null ? '' : String(value)}
-              onChange={(e) => setField(field.key, e.target.value)}
-            />
+            {field.key === 'private_key' ? (
+              // A single-line input drops the line breaks of a pasted key, which makes it unusable.
+              <textarea
+                id={id}
+                rows={3}
+                className={`${inputClasses} font-mono text-xs`}
+                value={value == null ? '' : String(value)}
+                onChange={(e) => setField(field.key, e.target.value)}
+              />
+            ) : (
+              <input
+                id={id}
+                type="text"
+                className={inputClasses}
+                value={value == null ? '' : String(value)}
+                onChange={(e) => setField(field.key, e.target.value)}
+              />
+            )}
             {field.description && <span className="text-xs text-fg-subtle">{field.description}</span>}
           </label>
         )

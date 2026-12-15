@@ -62,7 +62,8 @@ async def _check_reply(base_url: str, api_key: str | None, model: str, timeout: 
         return VerifyCheck(id="reply", status="fail", title="Model did not respond", detail=str(exc))
     elapsed = time.monotonic() - started
     message: dict[str, Any] = (data.get("choices") or [{}])[0].get("message") or {}
-    if not (message.get("content") or message.get("reasoning")):
+    # A thinking model can spend the whole small budget before answering. Servers name that field differently.
+    if not any(message.get(field) for field in ("content", "reasoning", "reasoning_content")):
         return VerifyCheck(id="reply", status="fail", title="Model returned an empty reply")
     if elapsed > SLOW_SECONDS:
         return VerifyCheck(
@@ -114,15 +115,19 @@ async def check_connection(
     that note would be actively wrong there: the whole point of that test is confirming what
     agents actually use, which may well be OpenRouter."""
     checks: list[VerifyCheck] = []
-    key = api_key if provider == AssistantProvider.OPENROUTER else None
 
     if provider == AssistantProvider.OPENROUTER:
-        checks.append(await _check_key(base_url, key))
+        checks.append(await _check_key(base_url, api_key))
     try:
-        models = await list_models(base_url, timeout=10)
+        models = await list_models(base_url, timeout=10, api_key=api_key)
     except LLMRequestError as exc:
         checks.append(
-            VerifyCheck(id="host", status="fail", title="Host is not reachable", detail=f"{base_url}: {exc}")
+            VerifyCheck(
+                id="host",
+                status="fail",
+                title="Host did not list its models",
+                detail=f"{base_url}: {exc}",
+            )
         )
         return VerifyResult(ok=False, checks=checks)
     checks.append(
@@ -145,8 +150,8 @@ async def check_connection(
     checks.append(VerifyCheck(id="model", status="ok", title=f"Model {model} is available"))
 
     if all(c.status != "fail" for c in checks):
-        checks.append(await _check_reply(base_url, key, model, timeout))
-        checks.append(await _check_tools(base_url, key, model, timeout))
+        checks.append(await _check_reply(base_url, api_key, model, timeout))
+        checks.append(await _check_tools(base_url, api_key, model, timeout))
     if provider == AssistantProvider.OPENROUTER and for_chat_assistant:
         checks.append(
             VerifyCheck(

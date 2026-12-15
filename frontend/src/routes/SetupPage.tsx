@@ -1,0 +1,653 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useAiModeSettings, useListModels, useUpdateAiModeSettings } from '../api/aiMode'
+import { useAlertRules, useCreateAlertRule, type AlertRuleCreate } from '../api/alerts'
+import { useCreateCredential } from '../api/credentials'
+import { useDevices } from '../api/devices'
+import {
+  defaultAcceptPayload,
+  useAcceptService,
+  useDiscoveredCandidates,
+  type ServiceCandidateAttrs,
+} from '../api/discovery'
+import { useCreateIntegration, useIntegrations, useIntegrationTypes } from '../api/integrations'
+import { useCreateNetwork, useNetworks, useNetworkSuggestions, useScanStatus } from '../api/networks'
+import { useServices } from '../api/services'
+import { useSshHostKeys } from '../api/sshHostKeys'
+import { useScanAll, useScanOverview, useUpdateDiscoverySettings } from '../api/system'
+import type { Network } from '../api/types'
+import { Badge } from '../components/Badge'
+import { Card } from '../components/Card'
+import { PageHeader } from '../components/PageHeader'
+import { SchemaFieldsForm } from '../components/SchemaForm'
+import { SshHostKeysCard } from '../components/SshHostKeysCard'
+import { TelegramCard } from '../components/TelegramCard'
+import { credentialTypeFor } from '../lib/credentialTypes'
+import { defaultValuesForSchema, parseObjectSchema, schemaValuesComplete } from '../lib/schemaForm'
+
+const inputClasses =
+  'mt-1 rounded-control border border-line bg-surface px-2 py-1 text-sm text-fg focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent'
+const primaryButtonClasses =
+  'rounded-control bg-accent px-3 py-1.5 text-sm font-medium text-on-accent transition-colors hover:brightness-95 disabled:opacity-50'
+const secondaryButtonClasses =
+  'rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-fg hover:bg-fg-subtle/10 disabled:opacity-50'
+
+function StepCard({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+  return (
+    <Card className="p-5">
+      <h2 className="text-base font-semibold">{title}</h2>
+      <p className="mt-1 max-w-3xl text-sm text-fg-muted">{text}</p>
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
+    </Card>
+  )
+}
+
+function ErrorText({ error }: { error: Error | null }) {
+  return error ? <p className="text-sm text-red-600 dark:text-red-400">{error.message}</p> : null
+}
+
+function NetworkStep() {
+  const { data: networks } = useNetworks()
+  const { data: suggestions } = useNetworkSuggestions()
+  const create = useCreateNetwork()
+  const [cidr, setCidr] = useState('')
+  const fresh = (suggestions ?? []).filter((s) => !networks?.some((n) => n.cidr === s.cidr))
+
+  return (
+    <StepCard title="Which network should Banana watch?" text="Banana scans these address ranges to find your devices.">
+      {networks && networks.length > 0 && (
+        <ul className="flex flex-col gap-1 text-sm">
+          {networks.map((n) => (
+            <li key={n.id} className="flex items-center gap-2">
+              <Badge tone="ok">Added</Badge> {n.name} <span className="font-mono text-fg-muted">{n.cidr}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {networks &&
+        fresh.map((s) => (
+          <div key={s.cidr} className="flex flex-wrap items-center gap-3 text-sm">
+            <span>
+              This server is on <span className="font-mono">{s.cidr}</span>{' '}
+              <span className="text-fg-muted">({s.interface})</span>
+            </span>
+            <button
+              type="button"
+              className={primaryButtonClasses}
+              disabled={create.isPending}
+              onClick={() => create.mutate({ name: networks.length === 0 ? 'Home' : s.interface, cidr: s.cidr })}
+            >
+              Use {s.cidr}
+            </button>
+          </div>
+        ))}
+      <form
+        className="flex items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          create.mutate({ name: cidr, cidr }, { onSuccess: () => setCidr('') })
+        }}
+      >
+        <label className="flex flex-col text-sm">
+          Another range
+          <input className={inputClasses} placeholder="10.0.0.0/24" value={cidr} onChange={(e) => setCidr(e.target.value)} />
+        </label>
+        <button type="submit" className={secondaryButtonClasses} disabled={!cidr || create.isPending}>
+          Add
+        </button>
+      </form>
+      <ErrorText error={create.error} />
+    </StepCard>
+  )
+}
+
+/** Integration types discovery can try a stored credential for. */
+const WALLET_TYPES = ['generic_ssh', 'windows_winrm', 'proxmox', 'adguard_home', 'homebridge', 'omada']
+
+function CredentialsStep() {
+  const { data: types } = useIntegrationTypes()
+  const { data: integrations } = useIntegrations()
+  const createCredential = useCreateCredential()
+  const createIntegration = useCreateIntegration()
+  const [typeKey, setTypeKey] = useState('generic_ssh')
+  const [edits, setEdits] = useState<Record<string, unknown>>({})
+
+  const type = types?.find((t) => t.type_key === typeKey)
+  const schema = parseObjectSchema(type?.credential_schema)
+  const values = schema ? { ...defaultValuesForSchema(schema), ...edits } : edits
+  const complete =
+    schema !== null &&
+    schemaValuesComplete(schema, values) &&
+    (typeKey !== 'generic_ssh' || Boolean(values.private_key || values.password))
+  const saved = (integrations ?? []).filter((i) => i.credential_id !== null && !i.config.host)
+
+  async function save() {
+    if (!type) return
+    const label = `${type.display_name} ${values.username ?? 'credential'}`
+    const credential = await createCredential.mutateAsync({
+      label,
+      credential_type: credentialTypeFor(typeKey, values),
+      secret: values,
+    })
+    // No host: this makes it a wallet entry, which a scan tries on matching hosts.
+    await createIntegration.mutateAsync({ integration_type: typeKey, name: label, config: {}, credential_id: credential.id })
+    setEdits({})
+  }
+
+  return (
+    <StepCard
+      title="How can Banana log in?"
+      text="With a login, Banana also reads CPU, memory and disk. Without one it still checks that devices and services respond."
+    >
+      <p className="rounded-control border border-amber-500/40 p-3 text-sm">
+        The next scan tries each login on every matching host it finds. Use a limited, read-only account, not root or an
+        administrator. Logins are stored encrypted.
+      </p>
+      {saved.length > 0 && (
+        <ul className="flex flex-col gap-1 text-sm">
+          {saved.map((i) => (
+            <li key={i.id} className="flex items-center gap-2">
+              <Badge tone="ok">Saved</Badge> {i.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save().catch(() => {}) // shown below from the mutations
+        }}
+      >
+        <label className="flex max-w-xs flex-col text-sm">
+          Type
+          <select
+            className={inputClasses}
+            value={typeKey}
+            onChange={(e) => {
+              setTypeKey(e.target.value)
+              setEdits({})
+            }}
+          >
+            {types
+              ?.filter((t) => WALLET_TYPES.includes(t.type_key))
+              .map((t) => (
+                <option key={t.type_key} value={t.type_key}>
+                  {t.display_name}
+                </option>
+              ))}
+          </select>
+        </label>
+        {schema && <SchemaFieldsForm parsed={schema} values={values} onChange={setEdits} idPrefix="setup-credential" />}
+        <button
+          type="submit"
+          className={`${secondaryButtonClasses} self-start`}
+          disabled={!complete || createCredential.isPending || createIntegration.isPending}
+        >
+          Save login
+        </button>
+      </form>
+      <ErrorText error={createCredential.error ?? createIntegration.error} />
+    </StepCard>
+  )
+}
+
+function ScanRow({ network }: { network: Network }) {
+  const { data: status } = useScanStatus(network.id)
+  const scanning = status?.status === 'scanning'
+  const text = !status
+    ? ''
+    : status.error
+      ? status.error
+      : scanning
+        ? `${status.scanned_hosts} of ${status.total_hosts} addresses checked`
+        : status.finished_at
+          ? `Finished ${new Date(status.finished_at).toLocaleTimeString()}`
+          : 'Not scanned yet'
+  return (
+    <div className="text-sm">
+      <div className="flex justify-between gap-3">
+        <span>
+          {network.name} <span className="font-mono text-fg-muted">{network.cidr}</span>
+        </span>
+        <span className="text-fg-muted">{text}</span>
+      </div>
+      {scanning && (
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-fg-subtle/20">
+          <div className="h-full bg-accent" style={{ width: `${(status.scanned_hosts / status.total_hosts) * 100}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Starts a scan of every network, and refreshes what a scan can change while one runs and once it ends. */
+function ScanButton({ label }: { label: string }) {
+  const queryClient = useQueryClient()
+  const scanAll = useScanAll()
+  const { data: overview } = useScanOverview()
+  const { data: networks } = useNetworks()
+  const scanning = overview?.scanning ?? false
+  const scanned = overview?.scanned_hosts
+
+  useEffect(() => {
+    for (const key of ['devices', 'services', 'discovery', 'integrations', 'ssh-host-keys']) {
+      void queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }, [queryClient, scanning, scanned])
+
+  return (
+    <div>
+      <button
+        type="button"
+        className={primaryButtonClasses}
+        disabled={scanning || scanAll.isPending || !networks?.length}
+        onClick={() =>
+          scanAll.mutate(undefined, { onSuccess: () => queryClient.invalidateQueries({ queryKey: ['networks'] }) })
+        }
+      >
+        {scanning ? 'Scanning…' : label}
+      </button>
+      <ErrorText error={scanAll.error} />
+    </div>
+  )
+}
+
+function ScanStep() {
+  const { data: networks } = useNetworks()
+  const { data: devices } = useDevices()
+  const found = devices?.filter((d) => d.network_id !== null).length ?? 0
+  return (
+    <StepCard
+      title="Find your devices"
+      text="Checks every address in your networks. It can take a few minutes, and it keeps running if you move on."
+    >
+      {networks?.length === 0 && <p className="text-sm text-fg-muted">Add a network first.</p>}
+      {networks?.map((n) => (
+        <ScanRow key={n.id} network={n} />
+      ))}
+      <ScanButton label="Scan now" />
+      <p className="text-sm">
+        {found} {found === 1 ? 'device' : 'devices'} found so far.
+      </p>
+    </StepCard>
+  )
+}
+
+function ReviewStep() {
+  const { data: candidates } = useDiscoveredCandidates()
+  const { data: hostKeys } = useSshHostKeys()
+  const accept = useAcceptService()
+  const [picks, setPicks] = useState<Record<number, boolean>>({})
+  const [accepting, setAccepting] = useState(false)
+
+  const rows = (candidates ?? []).map((candidate) => {
+    const attrs = candidate.raw_attributes as ServiceCandidateAttrs
+    // The regular check counts only 2xx and 3xx as up, so anything else would start out as an alert.
+    const status = Number(attrs.http?.status_code)
+    return { candidate, attrs, picked: picks[candidate.id] ?? (status >= 200 && status < 400) }
+  })
+  const picked = rows.filter((r) => r.picked)
+
+  async function monitorPicked() {
+    setAccepting(true)
+    try {
+      for (const row of picked) await accept.mutateAsync(defaultAcceptPayload(row.candidate))
+    } catch {
+      // shown below from the mutation
+    } finally {
+      setAccepting(false)
+    }
+  }
+
+  return (
+    <>
+      <StepCard
+        title="Choose what to monitor"
+        text="Devices are already listed on the Devices page. Pick the services to check regularly; web pages that answered normally are ticked for you. The rest stay on the Discovery page."
+      >
+        {candidates?.length === 0 && <p className="text-sm text-fg-muted">No services are waiting for review.</p>}
+        {rows.length > 0 && (
+          <div className="max-h-96 overflow-y-auto rounded-control border border-line">
+            {rows.map(({ candidate, attrs, picked: checked }) => (
+              <label key={candidate.id} className="flex items-center gap-3 border-b border-line px-3 py-2 text-sm last:border-b-0">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => setPicks({ ...picks, [candidate.id]: e.target.checked })}
+                />
+                <span className="font-mono">
+                  {attrs.ip}:{attrs.port}
+                </span>
+                <span className="truncate text-fg-muted">
+                  {attrs.http?.title || attrs.nmap_service?.product || attrs.banner || attrs.protocol}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className={`${primaryButtonClasses} self-start`}
+            disabled={accepting || picked.length === 0}
+            onClick={monitorPicked}
+          >
+            {accepting ? 'Adding…' : `Monitor ${picked.length} selected`}
+          </button>
+        )}
+        <ErrorText error={accept.error} />
+      </StepCard>
+      <SshHostKeysCard />
+      {hostKeys && hostKeys.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <ScanButton label="Scan again" />
+          <span className="text-sm text-fg-muted">Scan again after approving keys, so Banana can log in to those hosts.</span>
+        </div>
+      )}
+    </>
+  )
+}
+
+const STARTER_RULES: { rule: AlertRuleCreate; text: string; preselected: boolean }[] = [
+  {
+    rule: {
+      name: 'Service down',
+      condition_type: 'service_down',
+      parameters: { staleness_seconds: 90, for_duration_seconds: 60 },
+      severity: 'critical',
+    },
+    text: 'A service you monitor stops responding.',
+    preselected: true,
+  },
+  {
+    rule: {
+      name: 'Integration failing',
+      condition_type: 'integration_failing',
+      parameters: { for_duration_seconds: 120 },
+      severity: 'warning',
+    },
+    text: 'A host Banana logs in to stops answering or rejects the login.',
+    preselected: true,
+  },
+  {
+    rule: {
+      name: 'Disk almost full',
+      condition_type: 'disk_usage_high',
+      parameters: { threshold: 90, for_duration_seconds: 60 },
+      severity: 'warning',
+    },
+    text: 'A disk passes 90%.',
+    preselected: true,
+  },
+  {
+    rule: {
+      name: 'Device unreachable',
+      condition_type: 'device_down',
+      parameters: { staleness_seconds: 180, for_duration_seconds: 120 },
+      severity: 'warning',
+    },
+    text: 'Any device stops responding. Includes phones and laptops that sleep or leave, so it can be noisy.',
+    preselected: false,
+  },
+]
+
+function AlertsStep() {
+  const { data: rules } = useAlertRules()
+  const create = useCreateAlertRule()
+  const [picks, setPicks] = useState<Record<string, boolean>>({})
+  const rows = STARTER_RULES.map((starter) => {
+    const type = starter.rule.condition_type
+    return {
+      ...starter,
+      type,
+      exists: rules?.some((r) => r.condition_type === type) ?? false,
+      picked: picks[type] ?? starter.preselected,
+    }
+  })
+  const toCreate = rows.filter((r) => r.picked && !r.exists)
+
+  async function save() {
+    for (const row of toCreate) await create.mutateAsync(row.rule)
+  }
+
+  return (
+    <>
+      <StepCard title="When should Banana alert you?" text="A new installation has no alert rules. You can change these on the Alerts page.">
+        {rules &&
+          rows.map((row) => (
+            <label key={row.type} className="flex items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={row.exists || row.picked}
+                disabled={row.exists}
+                onChange={(e) => setPicks({ ...picks, [row.type]: e.target.checked })}
+              />
+              <span>
+                <span className="font-medium">{row.rule.name}</span> {row.exists && <Badge tone="ok">Already set</Badge>}
+                <span className="block text-fg-muted">{row.text}</span>
+              </span>
+            </label>
+          ))}
+        {rules && toCreate.length > 0 && (
+          <button
+            type="button"
+            className={`${primaryButtonClasses} self-start`}
+            disabled={create.isPending}
+            onClick={() => save().catch(() => {}) /* shown below from the mutation */}
+          >
+            Add {toCreate.length} {toCreate.length === 1 ? 'rule' : 'rules'}
+          </button>
+        )}
+        <ErrorText error={create.error} />
+      </StepCard>
+      <div className="mt-4">
+        <TelegramCard />
+      </div>
+    </>
+  )
+}
+
+function AiStep() {
+  const { data: settings } = useAiModeSettings()
+  const update = useUpdateAiModeSettings()
+  const list = useListModels()
+  const [urlEdit, setUrl] = useState<string | null>(null)
+  const [modelEdit, setModel] = useState<string | null>(null)
+  const [apiKey, setApiKey] = useState('')
+  const createCredential = useCreateCredential()
+  if (!settings) return null
+
+  const title = 'Use AI agents? (optional)'
+  const text =
+    'A team of AI agents can investigate your network and write reports. Everything else works without them. They need a model server on your network: Ollama, or another one with an OpenAI-compatible API.'
+
+  if (settings.enabled || settings.llm_provider !== 'ollama') {
+    return (
+      <StepCard title={title} text={text}>
+        <p className="flex items-center gap-2 text-sm">
+          <Badge tone={settings.enabled ? 'ok' : 'neutral'}>{settings.enabled ? 'On' : 'Off'}</Badge>
+          AI Mode is already configured with {settings.llm_model}.
+          <Link to="/ai/config" className="font-medium text-accent-strong hover:underline">
+            Open AI settings
+          </Link>
+        </p>
+      </StepCard>
+    )
+  }
+
+  const url = urlEdit ?? settings.llm_base_url
+  const models = list.data?.models ?? []
+  const model = modelEdit ?? (models.includes(settings.llm_model) ? settings.llm_model : (models[0] ?? ''))
+
+  async function turnOn() {
+    if (!settings) return
+    const credential = apiKey
+      ? await createCredential.mutateAsync({
+          label: 'Model server API key (agents)',
+          credential_type: 'api_token',
+          secret: { token: apiKey },
+        })
+      : null
+    await update.mutateAsync({
+      enabled: true,
+      llm_base_url: url,
+      llm_model: model,
+      // Blank keeps the key saved for this same server, and means no key for a different one.
+      llm_credential_id: credential?.id ?? (url === settings.llm_base_url ? settings.llm_credential_id : null),
+    })
+  }
+
+  return (
+    <StepCard title={title} text={text}>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setModel(null)
+          list.mutate({ base_url: url, provider: 'ollama', api_key: apiKey || undefined })
+        }}
+      >
+        <label className="flex flex-1 flex-col text-sm sm:max-w-md">
+          Server address
+          <input
+            className={inputClasses}
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value)
+              list.reset() // the models listed belong to the previous address
+            }}
+          />
+        </label>
+        <label className="flex flex-col text-sm">
+          API key (optional)
+          <input
+            type="password"
+            autoComplete="off"
+            className={inputClasses}
+            value={apiKey}
+            placeholder="Only if it needs one"
+            onChange={(e) => {
+              setApiKey(e.target.value)
+              list.reset()
+            }}
+          />
+        </label>
+        <button type="submit" className={secondaryButtonClasses} disabled={list.isPending}>
+          {list.isPending ? 'Checking…' : 'Check connection'}
+        </button>
+      </form>
+      <ErrorText error={list.error} />
+      {list.data && models.length === 0 && (
+        <p className="text-sm text-fg-muted">The server answered but has no models. Add one, then check again.</p>
+      )}
+      {models.length > 0 && (
+        <div className="flex items-end gap-3">
+          <label className="flex flex-col text-sm">
+            Model
+            <select className={inputClasses} value={model} onChange={(e) => setModel(e.target.value)}>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={primaryButtonClasses}
+            disabled={update.isPending || createCredential.isPending}
+            onClick={() => turnOn().catch(() => {}) /* shown below from the mutations */}
+          >
+            Turn on AI Mode
+          </button>
+        </div>
+      )}
+      <ErrorText error={createCredential.error ?? update.error} />
+    </StepCard>
+  )
+}
+
+const STEPS = [
+  { key: 'network', label: 'Network', Step: NetworkStep },
+  { key: 'credentials', label: 'Logins', Step: CredentialsStep },
+  { key: 'scan', label: 'Scan', Step: ScanStep },
+  { key: 'review', label: 'Review', Step: ReviewStep },
+  { key: 'alerts', label: 'Alerts', Step: AlertsStep },
+  { key: 'ai', label: 'AI', Step: AiStep },
+] as const
+
+/** Which steps already have something configured, read from the real data so a rerun starts out ticked. */
+function useDoneSteps(): Record<(typeof STEPS)[number]['key'], boolean> {
+  const { data: networks } = useNetworks()
+  const { data: integrations } = useIntegrations()
+  const { data: devices } = useDevices()
+  const { data: services } = useServices()
+  const { data: rules } = useAlertRules()
+  const { data: ai } = useAiModeSettings()
+  return {
+    network: (networks?.length ?? 0) > 0,
+    credentials: integrations?.some((i) => i.credential_id !== null) ?? false,
+    scan: devices?.some((d) => d.network_id !== null) ?? false,
+    review: services?.some((s) => s.managed) ?? false,
+    alerts: rules?.some((r) => r.enabled) ?? false,
+    ai: ai?.enabled ?? false,
+  }
+}
+
+export function SetupPage() {
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const dismiss = useUpdateDiscoverySettings()
+  const done = useDoneSteps()
+  const index = Math.max(0, STEPS.findIndex((s) => s.key === params.get('step')))
+  const { key, Step } = STEPS[index]
+  const isLast = index === STEPS.length - 1
+  const goTo = (i: number) => setParams({ step: STEPS[i].key })
+
+  return (
+    <div className="max-w-4xl">
+      <PageHeader
+        title="Set up Banana"
+        description="Every step is optional and saved as you go. Leave whenever you like and come back from About."
+      />
+      <ol className="mt-6 flex flex-wrap gap-2">
+        {STEPS.map((step, i) => (
+          <li key={step.key}>
+            <button
+              type="button"
+              aria-current={i === index ? 'step' : undefined}
+              onClick={() => goTo(i)}
+              className={`rounded-control border px-3 py-1.5 text-sm ${
+                i === index ? 'border-accent font-medium text-fg' : 'border-line text-fg-muted hover:bg-fg-subtle/10'
+              }`}
+            >
+              {i + 1}. {step.label}
+              {done[step.key] && <span className="ml-2 text-xs text-emerald-600 dark:text-emerald-400">done</span>}
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-4">
+        <Step />
+      </div>
+      <div className="mt-4 flex items-center justify-between">
+        <button type="button" className={secondaryButtonClasses} disabled={index === 0} onClick={() => goTo(index - 1)}>
+          Back
+        </button>
+        <button
+          type="button"
+          className={primaryButtonClasses}
+          disabled={dismiss.isPending}
+          onClick={() => {
+            if (isLast) dismiss.mutate({ setup_dismissed: true }, { onSuccess: () => navigate('/') })
+            else goTo(index + 1)
+          }}
+        >
+          {isLast ? 'Finish' : done[key] ? 'Next' : 'Skip'}
+        </button>
+      </div>
+      <ErrorText error={dismiss.error} />
+    </div>
+  )
+}

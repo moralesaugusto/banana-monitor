@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -119,5 +120,23 @@ describe('OverviewPage', () => {
     // devices: 10 up, 2 down, 1 degraded -> (10 + 0.5)/13 = ~81%; services: 8 up, 1 down -> 8/9 = ~89%; avg ~85
     expect(await screen.findByRole('img', { name: /Health score: 85/ })).toBeInTheDocument()
     expect(screen.getByText('No pending alerts.')).toBeInTheDocument()
+  })
+
+  it('offers the setup wizard until it is dismissed', async () => {
+    mockDashboard()
+    let sent: unknown
+    server.use(
+      http.get('/api/system/discovery-settings', () => HttpResponse.json({ setup_dismissed: false })),
+      http.put('/api/system/discovery-settings', async ({ request }) => {
+        sent = await request.json()
+        return HttpResponse.json({ setup_dismissed: true })
+      }),
+    )
+    renderPage()
+
+    expect(await screen.findByRole('link', { name: 'Start setup' })).toHaveAttribute('href', '/setup')
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(screen.queryByText('Set up Banana')).not.toBeInTheDocument())
+    expect(sent).toEqual({ setup_dismissed: true })
   })
 })

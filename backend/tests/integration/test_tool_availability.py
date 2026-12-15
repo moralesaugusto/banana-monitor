@@ -94,7 +94,7 @@ async def test_web_tools_are_blocked_by_the_internet_kill_switch(client: AsyncCl
 async def test_verify_warns_when_an_enabled_tool_cannot_run(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def models(host: str, timeout: float = 5.0) -> list[str]:
+    async def models(host: str, timeout: float = 5.0, api_key: str | None = None) -> list[str]:
         return ["m"]
 
     async def reply(**kwargs: object) -> dict:

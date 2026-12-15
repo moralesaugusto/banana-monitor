@@ -39,6 +39,13 @@ class NetworkRead(NetworkBase):
     site_id: int
 
 
+class NetworkSuggestion(BaseModel):
+    """An IPv4 subnet this machine is connected to."""
+
+    interface: str
+    cidr: str
+
+
 class ScanStatusRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

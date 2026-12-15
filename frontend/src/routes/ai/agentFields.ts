@@ -102,7 +102,7 @@ export function topicMatches(pattern: string, topic: string): boolean {
   return p.length === t.length
 }
 
-type ProviderFields = { provider: Agent['provider']; credential_id: Agent['credential_id'] }
+type ProviderFields = { provider: Agent['provider']; credential_id: Agent['credential_id']; base_url?: string }
 
 /** Which provider this agent actually calls - its own choice, or the agents' default when it
  * hasn't set one. Mirrors the first step of the backend's effective_endpoint (llm/provider.py).
@@ -151,7 +151,12 @@ export function applyConnectionMode(
  * single place that answers "is this agent actually going to work," without opening Edit and
  * reconciling this agent's own fields against the agents' default on a separate page. */
 export function keySummary(agent: ProviderFields, defaults: AiModeSettings | undefined): { text: string; warn: boolean } {
-  if (effectiveProvider(agent, defaults) !== 'openrouter') return { text: 'Ollama - no key needed', warn: false }
+  if (effectiveProvider(agent, defaults) !== 'openrouter') {
+    if (agent.credential_id) return { text: "Ollama - this agent's own key", warn: false }
+    const onDefaultServer = defaults?.llm_provider === 'ollama' && (!agent.base_url || agent.base_url === defaults.llm_base_url)
+    if (onDefaultServer && defaults?.llm_credential_id) return { text: "Ollama - the agents' default key", warn: false }
+    return { text: 'Ollama - no key', warn: false }
+  }
   if (agent.credential_id) return { text: "OpenRouter - this agent's own key", warn: false }
   if (defaults?.llm_credential_id) return { text: "OpenRouter - the agents' default key", warn: false }
   return { text: 'OpenRouter - no key configured', warn: true }

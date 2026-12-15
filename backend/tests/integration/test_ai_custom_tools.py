@@ -282,9 +282,9 @@ async def test_agent_can_use_its_own_ollama_host_and_models_can_be_listed(
         return httpx.Response(200, json=payload, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
-    listed = await client.get("/api/ai-mode/ollama-models", params={"base_url": "http://10.0.0.9:11434/v1"})
+    listed = await client.post("/api/ai-mode/models", json={"base_url": "http://10.0.0.9:11434/v1"})
     assert listed.json()["models"] == ["a", "b"]
-    assert (await client.get("/api/ai-mode/ollama-models", params={"base_url": "nope"})).status_code == 422
+    assert (await client.post("/api/ai-mode/models", json={"base_url": "nope"})).status_code == 422
 
     # An empty base_url with provider=openrouter must resolve to OpenRouter's real endpoint, not
     # the AI Mode default's host (Ollama's localhost on a fresh install) - this used to send
@@ -298,13 +298,13 @@ async def test_agent_can_use_its_own_ollama_host_and_models_can_be_listed(
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get_openrouter)
     params = {"base_url": "", "provider": "openrouter"}
-    via_openrouter = await client.get("/api/ai-mode/ollama-models", params=params)
+    via_openrouter = await client.post("/api/ai-mode/models", json=params)
     assert via_openrouter.json() == {
         "base_url": "https://openrouter.ai/api/v1",
         "models": ["anthropic/claude-3.5-sonnet"],
     }
     assert (
-        await client.get("/api/ai-mode/ollama-models", params={"provider": "bogus"})
+        await client.post("/api/ai-mode/models", json={"provider": "bogus"})
     ).status_code == 422
 
 

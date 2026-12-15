@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { useDevices } from '../api/devices'
 import { type HealthBucket, type StatusCounts, useHealthTrend, useOverview } from '../api/overview'
 import { useServices } from '../api/services'
+import { useDiscoverySettings, useUpdateDiscoverySettings } from '../api/system'
 import { AlertStateBadge } from '../components/AlertStateBadge'
 import { Card } from '../components/Card'
 import { HealthGauge, HealthRadar } from '../components/HealthGauge'
@@ -155,11 +156,46 @@ function AboutSystem() {
   )
 }
 
+/** Offers the setup wizard until it is finished or dismissed. */
+function SetupOffer() {
+  const { data: settings } = useDiscoverySettings()
+  const update = useUpdateDiscoverySettings()
+  if (!settings || settings.setup_dismissed) return null
+  return (
+    <Card className="mt-6 flex flex-wrap items-center justify-between gap-4 p-5">
+      <div>
+        <h2 className="text-base font-semibold">Set up Banana</h2>
+        <p className="mt-1 text-sm text-fg-muted">
+          Find your devices, choose what to monitor and turn on alerts. Every step is optional, and you can run it again
+          from About.
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          className="text-sm text-fg-muted hover:underline disabled:opacity-50"
+          disabled={update.isPending}
+          onClick={() => update.mutate({ setup_dismissed: true })}
+        >
+          Dismiss
+        </button>
+        <Link
+          to="/setup"
+          className="rounded-control bg-accent px-3 py-1.5 text-sm font-medium text-on-accent transition-colors hover:brightness-95"
+        >
+          Start setup
+        </Link>
+      </div>
+    </Card>
+  )
+}
+
 export function OverviewPage() {
   const { data, isLoading } = useOverview()
   return (
     <div>
       <PageHeader title="Overview" description="What's broken right now, and why." />
+      <SetupOffer />
       <AboutSystem />
       {isLoading || !data ? <p className="mt-6 text-fg-muted">Loading…</p> : <Dashboard data={data} />}
     </div>

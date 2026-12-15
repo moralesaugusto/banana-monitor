@@ -60,8 +60,8 @@ describe('AgentEditPage', () => {
   it('creates a new agent that picks its own Ollama host and model, then shows it', async () => {
     const api = agentsApi([])
     server.use(
-      http.get('/api/ai-mode/ollama-models', ({ request }) => {
-        expect(new URL(request.url).searchParams.get('base_url')).toBe('http://gpu:11434/v1')
+      http.post('/api/ai-mode/models', async ({ request }) => {
+        expect(await request.json()).toMatchObject({ base_url: 'http://gpu:11434/v1' })
         return HttpResponse.json({ base_url: 'http://gpu:11434/v1', models: ['qwen3:8b'] })
       }),
     )
@@ -176,8 +176,8 @@ describe('AgentEditPage', () => {
     agentsApi([agent(1, 'bellaco')])
     let seenProvider: string | null = null
     server.use(
-      http.get('/api/ai-mode/ollama-models', ({ request }) => {
-        seenProvider = new URL(request.url).searchParams.get('provider')
+      http.post('/api/ai-mode/models', async ({ request }) => {
+        seenProvider = ((await request.json()) as { provider: string }).provider
         return HttpResponse.json({ base_url: 'https://openrouter.ai/api/v1', models: ['anthropic/claude-3.5-sonnet'] })
       }),
     )

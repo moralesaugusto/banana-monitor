@@ -65,10 +65,12 @@ async def update_config(
     updates = payload.model_dump(exclude_unset=True)
 
     resulting_provider = updates.get("provider", current.provider)
+    if resulting_provider != current.provider:
+        updates.setdefault("credential_id", None)  # a key is for one server: never carry it to another
     resulting_credential_id = updates.get("credential_id", current.credential_id)
-    if resulting_provider == AssistantProvider.OPENROUTER:
-        if resulting_credential_id is None:
-            raise HTTPException(status_code=400, detail="OpenRouter requires an API key credential_id")
+    if resulting_provider == AssistantProvider.OPENROUTER and resulting_credential_id is None:
+        raise HTTPException(status_code=400, detail="OpenRouter requires an API key credential_id")
+    if resulting_credential_id is not None:
         try:
             await credential_service.get_decrypted(credentials_session, resulting_credential_id)
         except CredentialNotFoundError as exc:
@@ -84,13 +86,15 @@ async def test_config(
     credentials_session: CredentialsSession,
     credential_service: CredentialServiceDep,
 ) -> VerifyResult:
-    """Tries the connection the way agents use it. The stored OpenRouter key stays a local variable."""
+    """Tries the connection the way agents use it. A stored key stays a local variable."""
     service = AssistantService(get_databases())
     config = await service.get_config(session)
     provider = payload.provider or config.provider
     api_key = payload.api_key
-    key_id = payload.credential_id or config.credential_id
-    if provider == AssistantProvider.OPENROUTER and not api_key and key_id is not None:
+    key_id = payload.credential_id
+    if "credential_id" not in payload.model_fields_set and provider == config.provider:
+        key_id = config.credential_id
+    if not api_key and key_id is not None:
         try:
             secret = await credential_service.get_decrypted(credentials_session, key_id)
         except CredentialNotFoundError:

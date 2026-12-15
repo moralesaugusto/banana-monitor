@@ -14,6 +14,7 @@ export interface DiscoverySettings {
   ssh_hostkey_auto_repin: boolean
   auto_accept_services: boolean
   dns_server: string
+  setup_dismissed: boolean
 }
 
 export interface ScanOverview {

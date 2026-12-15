@@ -36,6 +36,7 @@ import { NetworksPage } from './routes/NetworksPage'
 import { OverviewPage } from './routes/OverviewPage'
 import { ReportsPage } from './routes/ReportsPage'
 import { ServicesPage } from './routes/ServicesPage'
+import { SetupPage } from './routes/SetupPage'
 import { SystemPage } from './routes/SystemPage'
 
 function App() {
@@ -79,6 +80,7 @@ function App() {
             <Route path="integrations/learn" element={<IntegrationsLearnPage />} />
             <Route path="networks" element={<NetworksPage />} />
             <Route path="networks/:id/map" element={<NetworkMapPage />} />
+            <Route path="setup" element={<SetupPage />} />
             <Route path="system" element={<SystemPage />} />
             <Route path="about" element={<AboutPage />} />
             <Route path="about/audit" element={<AuditPage />} />

@@ -111,6 +111,7 @@ async def attempt_ssh_auto_login(
 
     credential_service = CredentialService(get_secret_box())
 
+    attempted = False
     # Network-bound credentials first (priority order), then the wallet, oldest first.
     for credential_id in [*binding_credential_ids, *wallet_credential_ids]:
         try:
@@ -123,13 +124,25 @@ async def attempt_ssh_auto_login(
         if not username or not (credential.get("private_key") or credential.get("password")):
             continue  # not an SSH-shaped credential (e.g. api_token/basic_auth bound by mistake)
 
+        attempted = True
         ok = await _try_ssh_login(ip, port, credential, line)
         logger.info("auto_login_attempt", ip=ip, credential_id=credential_id, success=ok)
         if ok:
             await _provision_integration(
                 databases, device_id, ip, port, "generic_ssh", credential_id, extra_config={"host_key": line}
             )
+            await _set_login_failed(databases, ip, port, False)
             return
+    if attempted:
+        await _set_login_failed(databases, ip, port, True)
+
+
+async def _set_login_failed(databases: Databases, ip: str, port: int, failed: bool) -> None:
+    async with databases.app_session_factory() as session:
+        row = await session.scalar(select(SshHostKey).where(SshHostKey.host == ip, SshHostKey.port == port))
+        if row is not None:  # the user can forget the key while a scan runs
+            row.login_failed = failed
+            await session.commit()
 
 
 async def _host_key_trusted(databases: Databases, ip: str, port: int, line: str) -> bool:

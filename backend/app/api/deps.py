@@ -47,9 +47,9 @@ CredentialServiceDep = Annotated[CredentialService, Depends(get_credential_servi
 async def require_credential(
     service: CredentialService, session: AsyncSession, credential_id: int | None
 ) -> None:
-    """OpenRouter needs an API key credential that exists (its value is not read here)."""
+    """The API key credential must be set and exist."""
     if credential_id is None:
-        raise HTTPException(status_code=422, detail="OpenRouter needs an API key credential")
+        raise HTTPException(status_code=422, detail="An API key credential is needed")
     try:
         await service.get_decrypted(session, credential_id)
     except CredentialNotFoundError as exc:

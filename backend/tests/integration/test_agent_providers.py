@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -189,3 +190,57 @@ async def test_run_fails_normally_when_the_primary_call_fails_with_no_fallback_c
         run = await session.scalar(select(AiRun).where(AiRun.id == run_id))
     assert run is not None
     assert run.error is not None
+
+
+async def test_an_ollama_compatible_server_can_need_a_key_and_only_that_server_gets_it(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, sent = "http://10.0.0.5:8080/v1", []
+
+    async def fake_get(self: httpx.AsyncClient, url: str, **kwargs: object) -> httpx.Response:
+        if "/api/" in str(url):
+            return await original(self, url, **kwargs)  # type: ignore[arg-type]
+        key = dict(kwargs.get("headers") or {}).get("Authorization")  # type: ignore[call-overload]
+        sent.append((url, key))
+        status = 200 if key == f"Bearer {KEY}" else 401
+        return httpx.Response(status, json={"data": [{"id": "m"}]}, request=httpx.Request("GET", url))
+
+    original = httpx.AsyncClient.get
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    refused = await client.post("/api/ai-mode/models", json={"provider": "ollama", "base_url": host})
+    assert refused.status_code == 502 and "needs an API key" in refused.json()["detail"]
+    typed = await client.post(
+        "/api/ai-mode/models", json={"provider": "ollama", "base_url": host, "api_key": KEY}
+    )
+    assert typed.json()["models"] == ["m"]
+
+    saved = await client.put(
+        "/api/ai-mode/settings",
+        json={"llm_base_url": host, "llm_model": "m", "llm_credential_id": await _credential(client)},
+    )
+    assert saved.status_code == 200 and KEY not in saved.text
+    assert (await client.post("/api/ai-mode/models", json={})).json()["models"] == ["m"]
+
+    sent.clear()
+    other = "http://10.0.0.6:11434/v1"  # an agent pointed elsewhere must not receive the default key
+    await client.post("/api/ai-mode/models", json={"provider": "ollama", "base_url": other})
+    assert sent == [(f"{other}/models", None)]
+
+    agent = await _agent(client, "reviewer")
+    verified = await client.post("/api/ai-mode/agents/verify", json=_body(agent))
+    assert next(c for c in verified.json()["checks"] if c["id"] == "host")["status"] == "ok"
+
+
+async def test_switching_provider_does_not_carry_the_key_along(client: AsyncClient) -> None:
+    key_id = await _credential(client)
+    await client.put(
+        "/api/ai-mode/settings",
+        json={"llm_provider": "openrouter", "llm_credential_id": key_id, "llm_model": "x/y"},
+    )
+    back = await client.put("/api/ai-mode/settings", json={"llm_provider": "ollama"})
+    assert back.json()["llm_credential_id"] is None
+
+    await client.put("/api/assistant/config", json={"provider": "openrouter", "credential_id": key_id})
+    back = await client.put("/api/assistant/config", json={"provider": "ollama"})
+    assert back.json()["credential_id"] is None

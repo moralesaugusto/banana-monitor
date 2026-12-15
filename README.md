@@ -24,7 +24,7 @@ It does nothing unless you enable AI Mode in Settings, point its tool server at 
 - **Discovery:** scans your networks (ARP, ping, ports, nmap fingerprinting) and puts what it finds in a review queue before anything is monitored.
 - **Alerting:** threshold, staleness and flap-dampened alert rules, with an event timeline.
 - **Metrics:** history with automatic rollups and a size-bounded retention policy.
-- **AI Mode:** a small team of local-LLM agents (Ollama) that discover and double-check services, inspect hosts for health, update and security problems (Bellaco, Sinverguenza), with human approval gates and full run traces. One agent, Tajonaso, is different from the rest - see the warning below.
+- **AI Mode:** a small team of local-LLM agents (Ollama, or any OpenAI-compatible server, with or without an API key) that discover and double-check services, inspect hosts for health, update and security problems (Bellaco, Sinverguenza), with human approval gates and full run traces. One agent, Tajonaso, is different from the rest - see the warning below.
 - **Transparent agent bus:** agents run concurrently, one `asyncio` task each, and only talk through a pub/sub message bus (dot-separated topics, `*`/`#` wildcard subscriptions) - never by calling each other directly. The UI shows the live routing table, per-topic message log, queue depth and per-agent state, and a workflow canvas of who publishes to whom, so a multi-agent run stays inspectable rather than a black box.
 - **Knowledge base (RAG):** an optional store of notes your agents can search by meaning and add to, so what one run learned is available to the next. See below.
 - **Reports:** one report per network when an AI run ends (every host, with OS, patches, findings and changes), plus on-demand snapshots; written in Markdown and downloadable as Markdown or PDF.
@@ -99,7 +99,7 @@ make run       # same as: cd backend && uv run banana
 
 Running the app needs no other step.
 
-Then open https://localhost:8000 (a self-signed certificate is generated on first run). [`INSTRUCTIONS.md`](INSTRUCTIONS.md) has the full walkthrough, including the development setup with hot reload.
+Then open https://localhost:8000 (a self-signed certificate is generated on first run). After signing in, the dashboard offers an optional setup wizard: network, logins, scan, what to monitor, alerts and AI. [`INSTRUCTIONS.md`](INSTRUCTIONS.md) has the full walkthrough, including the development setup with hot reload.
 
 ## Documentation
 

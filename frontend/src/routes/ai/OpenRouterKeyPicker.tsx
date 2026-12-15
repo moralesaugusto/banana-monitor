@@ -29,6 +29,7 @@ export function OpenRouterKeyPicker({
   onChangeApiKey,
   matchLabel,
   ariaLabel = 'Stored OpenRouter key',
+  optional = false,
 }: {
   inputClasses: string
   credentialId: number | null
@@ -37,6 +38,8 @@ export function OpenRouterKeyPicker({
   onChangeApiKey: (value: string) => void
   matchLabel?: string
   ariaLabel?: string
+  /** The server may not need a key (Ollama). */
+  optional?: boolean
 }) {
   const { data: credentials } = useCredentials()
   // The saved selection is always listed: if it were filtered out, the dropdown and the new-key input
@@ -67,7 +70,7 @@ export function OpenRouterKeyPicker({
           value={selected}
           onChange={(e) => handleSelect(e.target.value)}
         >
-          <option value={NEW_KEY}>Enter a new key below...</option>
+          <option value={NEW_KEY}>{optional ? 'No key, or enter one below' : 'Enter a new key below...'}</option>
           {stored.map((c) => (
             <option key={c.id} value={c.id}>
               {c.label}
@@ -81,7 +84,7 @@ export function OpenRouterKeyPicker({
           className={inputClasses}
           value={apiKey}
           onChange={(e) => onChangeApiKey(e.target.value)}
-          placeholder="sk-or-..."
+          placeholder={optional ? 'Only if the server needs one' : 'sk-or-...'}
         />
       )}
     </>

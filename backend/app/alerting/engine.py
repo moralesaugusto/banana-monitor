@@ -189,6 +189,8 @@ class AlertEngine:
         params = rule.parameters or {}
 
         if condition in (AlertConditionType.DEVICE_DOWN, AlertConditionType.SERVICE_DOWN):
+            if condition == AlertConditionType.SERVICE_DOWN and not await self._is_monitored(entity_id):
+                return False, None
             staleness_seconds = params.get("staleness_seconds", DEFAULT_STALENESS_SECONDS)
             last_success = await self._last_success_ts(entity_type, entity_id)
             if last_success is None:
@@ -221,6 +223,13 @@ class AlertEngine:
             return (integration is not None and integration.status == IntegrationStatus.ERROR), None
 
         return False, None
+
+    async def _is_monitored(self, service_id: int) -> bool:
+        """A service that is not monitored (found by a scan, not accepted) is never checked, so having no
+        recent success says nothing about it."""
+        async with self._databases.app_session_factory() as session:
+            service = await session.get(Service, service_id)
+        return service is not None and service.managed
 
     async def _last_success_ts(self, entity_type: EntityType, entity_id: int):  # type: ignore[no-untyped-def]
         async with self._databases.metrics_session_factory() as session:

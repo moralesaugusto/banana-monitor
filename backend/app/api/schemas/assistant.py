@@ -55,7 +55,7 @@ class ConnectionTest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     credential_id: int | None = None
-    """A stored key to test with when `api_key` is not typed; defaults to the chat assistant's."""
+    """A stored key to test with when `api_key` is not typed; left out, the chat assistant's own."""
     timeout_seconds: float | None = Field(default=None, ge=10, le=1800)
 
 

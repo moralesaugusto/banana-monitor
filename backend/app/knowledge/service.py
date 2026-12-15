@@ -72,6 +72,8 @@ async def _embedding_config(databases: Databases) -> tuple[str, str, str | None]
         base_url = settings.knowledge_embedding_base_url or settings.llm_base_url
         model = settings.knowledge_embedding_model
         credential_id = settings.knowledge_embedding_credential_id
+        if credential_id is None and not settings.knowledge_embedding_base_url:
+            credential_id = settings.llm_credential_id  # the agents' default host, so its key too
     api_key = await load_api_key(databases, credential_id)
     return base_url, model, api_key
 

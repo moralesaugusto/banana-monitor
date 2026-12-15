@@ -14,7 +14,7 @@ def _patch(
 ) -> list[Any]:
     keys: list[Any] = []
 
-    async def fake_models(base_url: str, timeout: float = 5.0) -> list[str]:
+    async def fake_models(base_url: str, timeout: float = 5.0, api_key: str | None = None) -> list[str]:
         return models
 
     async def fake_chat(**kwargs: Any) -> dict[str, Any]:
@@ -149,3 +149,20 @@ async def test_agents_use_their_own_default_llm_not_the_chat_assistants(client: 
 async def test_agent_default_llm_is_validated(client: AsyncClient) -> None:
     assert (await client.put("/api/ai-mode/settings", json={"llm_base_url": "not a url"})).status_code == 422
     assert (await client.put("/api/ai-mode/settings", json={"llm_model": ""})).status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+async def test_a_model_still_thinking_when_the_budget_ends_counts_as_replying(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _patch(monkeypatch, models=[MODEL], tool_call=True)
+
+    async def thinking(**kwargs: Any) -> dict[str, Any]:
+        return {"choices": [{"message": {"content": None, field: "We need to"}}]}
+
+    monkeypatch.setattr("app.llm.connection_check.call_chat_completions", thinking)
+    response = await client.post(
+        "/api/assistant/test", json={"base_url": "http://h:8080/v1", "model": MODEL}
+    )
+    assert _statuses(response.json())["reply"] == "ok"

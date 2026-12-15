@@ -17,7 +17,7 @@ describe('SshHostKeysCard', () => {
     server.use(
       http.get('/api/ssh-host-keys', () =>
         HttpResponse.json([
-          { id: 4, host: '10.0.0.7', port: 22, fingerprint: 'SHA256:abc', approved, changed: false, first_seen_at: '2026-10-09T00:00:00Z' },
+          { id: 4, host: '10.0.0.7', port: 22, fingerprint: 'SHA256:abc', approved, changed: false, login_failed: false, first_seen_at: '2026-10-09T00:00:00Z' },
         ]),
       ),
       http.post('/api/ssh-host-keys/4/approve', () => {
@@ -35,6 +35,22 @@ describe('SshHostKeysCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(approved).toBe(true))
     expect(await screen.findByText('approved')).toBeInTheDocument()
+  })
+
+  it('says when an approved host accepted none of the stored logins', async () => {
+    server.use(
+      http.get('/api/ssh-host-keys', () =>
+        HttpResponse.json([
+          { id: 4, host: '10.0.0.7', port: 22, fingerprint: 'SHA256:abc', approved: true, changed: false, login_failed: true, first_seen_at: '2026-10-09T00:00:00Z' },
+        ]),
+      ),
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SshHostKeysCard />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/No stored login worked/)).toBeInTheDocument()
   })
 
   it('shows nothing when no host key has been seen', async () => {

@@ -350,6 +350,8 @@ class DiscoverySettings(Base, TimestampMixin):
     auto-login for re-approval - on by default since a home LAN routinely reassigns an IP to a new
     machine (reimage, new VM). Off restores strict pinning: any key change pauses, same as an
     unapproved key."""
+    setup_dismissed: Mapped[bool] = mapped_column(default=False)
+    """The setup wizard was finished or dismissed, so the dashboard no longer offers it."""
 
 
 class AiModeSettings(Base, TimestampMixin):
@@ -891,6 +893,8 @@ class SshHostKey(Base):
     approved: Mapped[bool] = mapped_column(default=False)
     changed: Mapped[bool] = mapped_column(default=False)
     """True when the host presented a different key than the one approved earlier."""
+    login_failed: Mapped[bool] = mapped_column(default=False)
+    """True when the last scan tried the stored logins on this host and none worked."""
     first_seen_at: Mapped[datetime.datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 

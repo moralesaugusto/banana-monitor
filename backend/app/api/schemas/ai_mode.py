@@ -330,6 +330,15 @@ class AgentBase(BaseModel):
         return patterns
 
 
+class ModelListRequest(BaseModel):
+    """A host to list models from, usually the unsaved form. A typed `api_key` is never stored."""
+
+    provider: str = ""
+    base_url: str = ""
+    credential_id: int | None = None
+    api_key: str | None = None
+
+
 class AgentConnectionTest(BaseModel):
     """Values to test, usually the unsaved form - same idea as the chat assistant's `ConnectionTest`
     (assistant.py) but resolved against the agents' default LLM (AiModeSettings), not the chat

@@ -186,10 +186,10 @@ describe('AgentsPage', () => {
     expect(screen.getByRole('link', { name: 'Back to the agents' })).toBeInTheDocument()
   })
 
-  it('shows "no key needed" for an agent using the (Ollama) default', async () => {
+  it('shows "no key" for an agent using the (Ollama) default', async () => {
     agentsApi([agent(10, 'uses_default')]) // provider: '', credential_id: null (the fixture default)
     renderAt('/ai/agents/uses_default')
-    expect(await screen.findByText("Ollama - no key needed (agents' default)")).toBeInTheDocument()
+    expect(await screen.findByText("Ollama - no key (agents' default)")).toBeInTheDocument()
   })
 
   it('shows the agent\'s own key when it has one', async () => {

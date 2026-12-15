@@ -549,13 +549,11 @@ export function useRunControl() {
   return { pause: useAction('pause'), resume: useAction('resume'), stop: useAction('stop') }
 }
 
-/** Asks an Ollama host which models it serves; empty host means the agents' default host. */
-export function useListOllamaModels() {
+/** Asks a host which models it serves; an empty host means the agents' default. A typed key is never stored. */
+export function useListModels() {
   return useMutation({
-    mutationFn: ({ baseUrl, provider = '' }: { baseUrl: string; provider?: string }) =>
-      api.get<{ base_url: string; models: string[] }>(
-        `/ai-mode/ollama-models?base_url=${encodeURIComponent(baseUrl)}&provider=${encodeURIComponent(provider)}`,
-      ),
+    mutationFn: (input: { base_url: string; provider: string; credential_id?: number | null; api_key?: string }) =>
+      api.post<{ base_url: string; models: string[] }>('/ai-mode/models', input),
   })
 }
 

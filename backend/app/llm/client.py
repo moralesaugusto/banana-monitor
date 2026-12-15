@@ -109,11 +109,16 @@ async def stream_chat_completions(
         raise LLMRequestError(detail) from exc
 
 
-async def list_models(base_url: str, timeout: float = 5.0) -> list[str]:
+async def list_models(base_url: str, timeout: float = 5.0, api_key: str | None = None) -> list[str]:
     """Model ids served by an OpenAI-compatible host (Ollama's `/v1/models`). Raises LLMRequestError."""
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(base_url.rstrip("/") + "/models")
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            response = await client.get(base_url.rstrip("/") + "/models", headers=headers)
+            if response.status_code == 401:
+                raise LLMRequestError(
+                    "the server rejected the API key" if api_key else "the server needs an API key"
+                )
             response.raise_for_status()
             return sorted(str(m["id"]) for m in response.json().get("data", []))
     except (httpx.HTTPError, ValueError, KeyError) as exc:

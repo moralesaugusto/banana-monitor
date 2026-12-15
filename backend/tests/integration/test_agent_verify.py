@@ -12,7 +12,7 @@ from app.llm.client import LLMRequestError
 def ollama(monkeypatch):
     state = {"models": ["qwen3:8b", "llama3"], "error": None, "hosts": []}
 
-    async def fake(host, timeout=5.0):
+    async def fake(host, timeout=5.0, api_key=None):
         state["hosts"].append(host)
         if state["error"]:
             raise LLMRequestError(state["error"])
@@ -270,7 +270,7 @@ async def test_agent_test_connection_uses_the_agents_default_when_fields_are_bla
     just host/key/model/reply/tool-calling, resolved the same way Verify resolves a model host."""
     seen = {}
 
-    async def fake_list_models(base_url, timeout=5.0):
+    async def fake_list_models(base_url, timeout=5.0, api_key=None):
         seen["list_models_host"] = base_url
         return ["qwen3:8b"]
 
@@ -291,7 +291,7 @@ async def test_agent_test_connection_uses_the_agents_default_when_fields_are_bla
 
 
 async def test_agent_test_connection_openrouter_with_no_key(client, monkeypatch):
-    async def fake_list_models(base_url, timeout=5.0):
+    async def fake_list_models(base_url, timeout=5.0, api_key=None):
         return ["anthropic/claude-3.5-sonnet"]
 
     monkeypatch.setattr("app.llm.connection_check.list_models", fake_list_models)

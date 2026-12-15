@@ -106,7 +106,7 @@ def ensure_self_signed_certificate(cert_dir: Path, common_name: str = "localhost
     return cert_path, key_path
 
 
-ALLOWED_CURVES = {"secp256r1", "secp384r1", "secp521r1"}
+REQUIRED_CURVE = "secp384r1"
 REQUIRED_CIPHER = "TLS_AES_256_GCM_SHA384"
 
 
@@ -115,13 +115,12 @@ class TlsConfigError(RuntimeError):
 
 
 def validate_ec_certificate(cert_path: Path) -> None:
-    """Only elliptic-curve certificates are served: an RSA (or any other) certificate is refused."""
+    """Only P-384 certificates are served: RSA and every other curve are refused."""
     certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
     public_key = certificate.public_key()
-    if not isinstance(public_key, ec.EllipticCurvePublicKey) or public_key.curve.name not in ALLOWED_CURVES:
+    if not isinstance(public_key, ec.EllipticCurvePublicKey) or public_key.curve.name != REQUIRED_CURVE:
         raise TlsConfigError(
-            f"{cert_path} is not an ECDSA certificate on P-256, P-384 or P-521; "
-            "Banana serves only elliptic-curve certificates"
+            f"{cert_path} is not an ECDSA certificate on P-384; Banana serves only P-384 certificates"
         )
 
 

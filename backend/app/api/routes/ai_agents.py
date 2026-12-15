@@ -34,6 +34,7 @@ from app.api.schemas.ai_mode import (
     HumanMessage,
     MemoryEntryRead,
     MessageRead,
+    ModelListRequest,
     RunStatus,
     ScheduleRead,
     ScheduleUpdate,
@@ -102,7 +103,7 @@ async def _validate_agent(
         model=payload.model_override,
         credential_id=payload.credential_id,
     )
-    if endpoint.provider == AssistantProvider.OPENROUTER:
+    if endpoint.provider == AssistantProvider.OPENROUTER or payload.credential_id is not None:
         await require_credential(credential_service, credentials_session, endpoint.credential_id)
     if not endpoint.model:
         raise HTTPException(
@@ -119,7 +120,7 @@ async def _validate_agent(
             raise HTTPException(
                 status_code=422, detail="Set a fallback model, or clear the fallback provider"
             )
-        if fallback.provider == AssistantProvider.OPENROUTER:
+        if fallback.provider == AssistantProvider.OPENROUTER or fallback.credential_id is not None:
             await require_credential(credential_service, credentials_session, fallback.credential_id)
     custom = set(await session.scalars(select(AiCustomTool.name)))
     if unknown := unknown_tools(payload.enabled_tools, custom):
@@ -185,8 +186,7 @@ async def test_agent_connection(payload: AgentConnectionTest, session: AppSessio
         credential_id=payload.credential_id,
     )
     api_key = payload.api_key
-    needs_key = endpoint.provider == AssistantProvider.OPENROUTER and endpoint.credential_id is not None
-    if not api_key and needs_key:
+    if not api_key:
         try:
             api_key = await load_api_key(get_databases(), endpoint.credential_id)
         except LLMRequestError:
@@ -289,10 +289,8 @@ async def clear_all_agent_memory(session: AppSession) -> None:
     await session.commit()
 
 
-@router.get("/ollama-models")
-async def list_ollama_models(
-    session: AppSession, base_url: str = "", provider: str = ""
-) -> dict[str, object]:
+@router.post("/models")
+async def list_host_models(payload: ModelListRequest, session: AppSession) -> dict[str, object]:
     """Models served by an Ollama or OpenRouter host (OpenAI-compatible `/models`), so the Agents
     form can offer a choice. Resolved the same way Verify resolves a model host
     (`effective_endpoint`), so "Load models" and "Verify" always agree on which host they mean -
@@ -301,15 +299,20 @@ async def list_ollama_models(
     defaults = await ensure_default_ai_mode_settings(session)
     try:
         endpoint = effective_endpoint(
-            defaults, provider=provider, base_url=base_url, model="", credential_id=None
+            defaults,
+            provider=payload.provider,
+            base_url=payload.base_url,
+            model="",
+            credential_id=payload.credential_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"invalid provider {provider!r}") from exc
+        raise HTTPException(status_code=422, detail=f"invalid provider {payload.provider!r}") from exc
     host = endpoint.base_url
     if not re.match(r"^https?://\S+$", host):
         raise HTTPException(status_code=422, detail="base_url must be an http(s) URL")
     try:
-        models = await list_models(host)
+        api_key = payload.api_key or await load_api_key(get_databases(), endpoint.credential_id)
+        models = await list_models(host, api_key=api_key)
     except LLMRequestError as exc:
         raise HTTPException(status_code=502, detail=f"Could not list models from {host}: {exc}") from exc
     return {"base_url": host, "models": models}

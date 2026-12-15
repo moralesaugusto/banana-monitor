@@ -26,6 +26,8 @@ export const server = setupServer(
   // Agent/AI Mode settings forms list stored credentials to offer as an OpenRouter key picker;
   // most tests don't care, so default to empty rather than mocking it everywhere.
   http.get('/api/credentials', () => HttpResponse.json([])),
+  // The dashboard offers the setup wizard until this says it was dismissed.
+  http.get('/api/system/discovery-settings', () => HttpResponse.json({ setup_dismissed: true })),
   // The top bar shows the continuous-loop indicator on every page.
   http.get('/api/ai-mode/status', () =>
     HttpResponse.json({

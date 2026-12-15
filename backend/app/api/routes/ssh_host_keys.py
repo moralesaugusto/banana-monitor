@@ -19,6 +19,7 @@ class SshHostKeyRead(BaseModel):
     fingerprint: str
     approved: bool
     changed: bool
+    login_failed: bool
     first_seen_at: datetime.datetime
 
 

@@ -449,3 +449,51 @@ async def test_wallet_login_is_not_retried_against_an_already_managed_device(cli
             select(Integration).where(Integration.integration_type == "adguard_home")
         )
         assert list(result.scalars().all()) == []
+
+
+class _PasswordServer(asyncssh.SSHServer):
+    def password_auth_supported(self) -> bool:
+        return True
+
+    def validate_password(self, username: str, password: str) -> bool:
+        return (username, password) == ("banana", "right")
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_login_is_reported_on_the_host_key_until_one_works(client: AsyncClient) -> None:
+    """Approved but refused used to look exactly like approved: the rejection was only in the server log."""
+    network_id, _ = await _setup_network_with_credential(
+        client, {"username": "wrong", "password": "right"}, credential_type="ssh_password"
+    )
+    databases = get_databases()
+    await _approval(databases, False)
+    device_id = await _unmanaged_device(databases, network_id)
+    server = await asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_factory=_PasswordServer,
+        server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+    )
+    try:
+        await attempt_ssh_auto_login(databases, network_id, "127.0.0.1", device_id, port=server.get_port())
+        assert (await client.get("/api/ssh-host-keys")).json()[0]["login_failed"] is True
+
+        fixed = await client.post(
+            "/api/credentials",
+            json={
+                "label": "fixed",
+                "credential_type": "ssh_password",
+                "secret": {"username": "banana", "password": "right"},
+            },
+        )
+        await client.post(
+            f"/api/networks/{network_id}/credentials",
+            json={"credential_id": fixed.json()["id"], "priority": 1},
+        )
+        await attempt_ssh_auto_login(databases, network_id, "127.0.0.1", device_id, port=server.get_port())
+        assert (await client.get("/api/ssh-host-keys")).json()[0]["login_failed"] is False
+        async with databases.app_session_factory() as session:
+            assert (await session.get(Device, device_id)).managed is True
+    finally:
+        server.close()
+        await server.wait_closed()

@@ -19,6 +19,7 @@ class DiscoverySettingsRead(BaseModel):
     ssh_hostkey_auto_repin: bool
     auto_accept_services: bool
     dns_server: str
+    setup_dismissed: bool
 
 
 class DiscoverySettingsUpdate(BaseModel):
@@ -35,6 +36,7 @@ class DiscoverySettingsUpdate(BaseModel):
     ssh_hostkey_auto_repin: bool | None = None
     auto_accept_services: bool | None = None
     dns_server: str | None = Field(default=None, max_length=253, pattern=r"^[A-Za-z0-9.:_-]*$")
+    setup_dismissed: bool | None = None
 
 
 class InternetAccess(BaseModel):

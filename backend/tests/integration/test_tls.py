@@ -144,14 +144,15 @@ def _write_cert(path: Path, key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey)
     return path
 
 
-def test_rsa_certificates_are_refused_and_ec_ones_accepted(tmp_path: Path) -> None:
+def test_only_p384_certificates_are_accepted(tmp_path: Path) -> None:
     rsa_cert = _write_cert(tmp_path / "rsa.pem", rsa.generate_private_key(65537, 2048))
     with pytest.raises(TlsConfigError):
         validate_ec_certificate(rsa_cert)
     validate_ec_certificate(_write_cert(tmp_path / "ec.pem", ec.generate_private_key(ec.SECP384R1())))
-    weak = _write_cert(tmp_path / "weak.pem", ec.generate_private_key(ec.SECP224R1()))
-    with pytest.raises(TlsConfigError):
-        validate_ec_certificate(weak)
+    for curve in (ec.SECP224R1(), ec.SECP256R1(), ec.SECP521R1()):
+        other = _write_cert(tmp_path / "other.pem", ec.generate_private_key(curve))
+        with pytest.raises(TlsConfigError):
+            validate_ec_certificate(other)
 
 
 @pytest.mark.asyncio

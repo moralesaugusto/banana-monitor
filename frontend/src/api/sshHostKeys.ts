@@ -8,6 +8,7 @@ export interface SshHostKey {
   fingerprint: string
   approved: boolean
   changed: boolean
+  login_failed: boolean
   first_seen_at: string
 }
 

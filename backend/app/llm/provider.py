@@ -1,4 +1,5 @@
-"""Which model server an agent talks to: Ollama (no key) or OpenRouter (API key from the credential store)."""
+"""Which model server an agent talks to: Ollama or another OpenAI-compatible server (API key optional), or
+OpenRouter (API key required). Keys come from the credential store."""
 
 from dataclasses import dataclass
 
@@ -33,8 +34,11 @@ def effective_endpoint(
         is_openrouter = chosen == AssistantProvider.OPENROUTER
         standard = OPENROUTER_BASE_URL if is_openrouter else get_settings().ollama_base_url
         host, name = base_url or standard, model
-    key_id = None
-    if chosen == AssistantProvider.OPENROUTER:
+    key_id = credential_id
+    # The default key belongs to the default server: never send it to another host an agent points at.
+    if chosen == AssistantProvider.OPENROUTER or (
+        chosen == defaults.llm_provider and host == defaults.llm_base_url
+    ):
         key_id = credential_id or defaults.llm_credential_id
     return Endpoint(chosen, host, name, key_id)
 
@@ -50,8 +54,7 @@ def effective_fallback_endpoint(
     chosen = AssistantProvider(provider)
     is_openrouter = chosen == AssistantProvider.OPENROUTER
     standard = OPENROUTER_BASE_URL if is_openrouter else get_settings().ollama_base_url
-    key_id = credential_id if is_openrouter else None
-    return Endpoint(chosen, base_url or standard, model, key_id)
+    return Endpoint(chosen, base_url or standard, model, credential_id)
 
 
 async def load_api_key(databases: Databases, credential_id: int | None) -> str | None:
@@ -65,6 +68,6 @@ async def load_api_key(databases: Databases, credential_id: int | None) -> str |
         try:
             secret = await CredentialService(get_secret_box()).get_decrypted(session, credential_id)
         except CredentialNotFoundError as exc:
-            raise LLMRequestError("The OpenRouter API key credential no longer exists") from exc
+            raise LLMRequestError("The API key credential no longer exists") from exc
     token = secret.get("token")
     return token if isinstance(token, str) and token else None

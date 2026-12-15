@@ -12,7 +12,7 @@ import {
   useAiModeTools,
   useAiStatus,
   useCustomTools,
-  useListOllamaModels,
+  useListModels,
   useTestAgentConnection,
   useVerifyAgent,
 } from '../../api/aiMode'
@@ -150,7 +150,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
   const { data: defaults } = useAiModeSettings()
   const { data: aiStatus } = useAiStatus()
   const { data: performance } = usePerformance()
-  const listModels = useListOllamaModels()
+  const listModels = useListModels()
   const testConnection = useTestAgentConnection()
   const createCredential = useCreateCredential()
   const [apiKey, setApiKey] = useState('')
@@ -216,10 +216,10 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
     if (nameInvalid()) return
     setSaved(false)
     let input = current()
-    if (apiKey && (input.provider || defaults?.llm_provider) === 'openrouter') {
+    if (apiKey) {
       try {
         const credential = await createCredential.mutateAsync({
-          label: `OpenRouter API key (${input.name})`,
+          label: `${(input.provider || defaults?.llm_provider) === 'openrouter' ? 'OpenRouter' : 'Model server'} API key (${input.name})`,
           credential_type: 'api_token',
           secret: { token: apiKey },
         })
@@ -235,10 +235,10 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
       setError("Enter an OpenRouter API key for this agent, or set a default under AI Mode > Settings > General.")
       return
     }
-    if (fallbackApiKey && input.fallback_provider === 'openrouter') {
+    if (fallbackApiKey) {
       try {
         const credential = await createCredential.mutateAsync({
-          label: `OpenRouter API key (${input.name} fallback)`,
+          label: `${input.fallback_provider === 'openrouter' ? 'OpenRouter' : 'Model server'} API key (${input.name} fallback)`,
           credential_type: 'api_token',
           secret: { token: fallbackApiKey },
         })
@@ -422,27 +422,34 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                   <select
                     className={inputClasses}
                     value={draft.provider}
-                    onChange={(e) => set('provider', e.target.value as AgentInput['provider'])}
+                    onChange={(e) => {
+                      setApiKey('') // a key belongs to one server
+                      setSaved(false)
+                      setDraft({ ...draft, provider: e.target.value as AgentInput['provider'], credential_id: null })
+                    }}
                   >
                     <option value="ollama">Ollama</option>
                     <option value="openrouter">OpenRouter</option>
                   </select>
                 </label>
-                {(draft.provider || defaults?.llm_provider) === 'openrouter' && (
-                  <label>
-                    API key{' '}
-                    {draft.credential_id
-                      ? '(leave blank to keep this agent\'s key)'
-                      : '(blank uses the default key)'}
-                    <OpenRouterKeyPicker
-                      inputClasses={inputClasses}
-                      credentialId={draft.credential_id}
-                      onSelectCredential={(id) => set('credential_id', id)}
-                      apiKey={apiKey}
-                      onChangeApiKey={setApiKey}
-                    />
-                  </label>
-                )}
+                <label>
+                  API key{' '}
+                  {draft.credential_id
+                    ? "(leave blank to keep this agent's key)"
+                    : (draft.provider || defaults?.llm_provider) === 'openrouter'
+                      ? '(blank uses the default key)'
+                      : '(optional)'}
+                  <OpenRouterKeyPicker
+                    inputClasses={inputClasses}
+                    credentialId={draft.credential_id}
+                    onSelectCredential={(id) => set('credential_id', id)}
+                    apiKey={apiKey}
+                    onChangeApiKey={setApiKey}
+                    {...((draft.provider || defaults?.llm_provider) === 'openrouter'
+                      ? {}
+                      : { optional: true, ariaLabel: 'Stored API key' })}
+                  />
+                </label>
               </div>
             )}
             {mode === 'custom' && (
@@ -477,7 +484,14 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                       type="button"
                       className={`${buttonClasses} mt-1 shrink-0`}
                       disabled={listModels.isPending}
-                      onClick={() => listModels.mutate({ baseUrl: draft.base_url, provider: draft.provider })}
+                      onClick={() =>
+                        listModels.mutate({
+                          base_url: draft.base_url,
+                          provider: draft.provider,
+                          credential_id: draft.credential_id,
+                          api_key: apiKey || undefined,
+                        })
+                      }
                     >
                       {listModels.isPending ? 'Loading…' : 'Load models'}
                     </button>
@@ -602,7 +616,15 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                     <select
                       className={inputClasses}
                       value={draft.fallback_provider}
-                      onChange={(e) => set('fallback_provider', e.target.value as AgentInput['fallback_provider'])}
+                      onChange={(e) => {
+                        setFallbackApiKey('')
+                        setSaved(false)
+                        setDraft({
+                          ...draft,
+                          fallback_provider: e.target.value as AgentInput['fallback_provider'],
+                          fallback_credential_id: null,
+                        })
+                      }}
                     >
                       <option value="ollama">Ollama</option>
                       <option value="openrouter">OpenRouter</option>
@@ -629,22 +651,23 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                       onChange={(e) => set('fallback_base_url', e.target.value)}
                     />
                   </label>
-                  {draft.fallback_provider === 'openrouter' && (
-                    <label className="sm:col-span-2">
-                      Fallback API key{' '}
-                      {draft.fallback_credential_id
-                        ? "(leave blank to keep this agent's fallback key)"
-                        : '(blank uses the default key)'}
-                      <OpenRouterKeyPicker
-                        inputClasses={inputClasses}
-                        credentialId={draft.fallback_credential_id ?? null}
-                        onSelectCredential={(id) => set('fallback_credential_id', id)}
-                        apiKey={fallbackApiKey}
-                        onChangeApiKey={setFallbackApiKey}
-                        ariaLabel="Stored OpenRouter key (fallback)"
-                      />
-                    </label>
-                  )}
+                  <label className="sm:col-span-2">
+                    Fallback API key{' '}
+                    {draft.fallback_credential_id
+                      ? "(leave blank to keep this agent's fallback key)"
+                      : draft.fallback_provider === 'openrouter'
+                        ? ''
+                        : '(optional)'}
+                    <OpenRouterKeyPicker
+                      inputClasses={inputClasses}
+                      credentialId={draft.fallback_credential_id ?? null}
+                      onSelectCredential={(id) => set('fallback_credential_id', id)}
+                      apiKey={fallbackApiKey}
+                      onChangeApiKey={setFallbackApiKey}
+                      optional={draft.fallback_provider !== 'openrouter'}
+                      ariaLabel={draft.fallback_provider === 'openrouter' ? 'Stored OpenRouter key (fallback)' : 'Stored API key (fallback)'}
+                    />
+                  </label>
                 </div>
               )}
             </div>

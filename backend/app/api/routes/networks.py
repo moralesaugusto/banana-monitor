@@ -9,12 +9,14 @@ from app.api.schemas.networks import (
     NetworkCredentialBindingRead,
     NetworkMap,
     NetworkRead,
+    NetworkSuggestion,
     NetworkUpdate,
     ScanStatusRead,
 )
 from app.background import spawn
 from app.credentials.models import Credential
 from app.db.session import get_databases
+from app.discovery.local_networks import local_networks
 from app.discovery.network_map import build_network_map
 from app.discovery.network_scanner import scan_network
 from app.discovery.scan_status import ScanStatus, get_scan_status_registry
@@ -55,6 +57,11 @@ async def create_network(payload: NetworkCreate, session: AppSession) -> Network
     await session.commit()
     await session.refresh(network)
     return network
+
+
+@router.get("/suggestions", response_model=list[NetworkSuggestion])
+async def suggest_networks() -> list[NetworkSuggestion]:
+    return [NetworkSuggestion(interface=interface, cidr=cidr) for interface, cidr in await local_networks()]
 
 
 @router.get("/{network_id}", response_model=NetworkRead)

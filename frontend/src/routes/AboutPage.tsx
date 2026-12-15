@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useResetAiMode } from '../api/aiMode'
 import { useAbout, useResetInventory, useSetMaxDbSize } from '../api/about'
 import { useOuiStatus, useUpdateOuiRegistry } from '../api/discovery'
@@ -234,6 +235,24 @@ function AiResetCard() {
   )
 }
 
+function SetupCard() {
+  return (
+    <Card className="p-4">
+      <div className="text-sm font-medium text-fg">Setup wizard</div>
+      <p className="mt-1 text-xs text-fg-muted">
+        Walks through networks, credentials, scanning, alerts and AI Mode. It shows what is already configured and only
+        adds to it. To begin with an empty installation, use Start from scratch below first.
+      </p>
+      <Link
+        to="/setup"
+        className="mt-3 inline-block rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-fg hover:bg-fg-subtle/10"
+      >
+        Run setup wizard
+      </Link>
+    </Card>
+  )
+}
+
 export function AboutPage() {
   return (
     <div>
@@ -241,6 +260,7 @@ export function AboutPage() {
 
       <div className="mt-6 flex flex-col gap-6">
         <VersionCard />
+        <SetupCard />
         <SecurityCard />
         <StorageCard />
         <VendorDatabaseCard />

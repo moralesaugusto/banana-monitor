@@ -96,8 +96,11 @@ async def update_settings(
 ) -> AiModeSettingsRead:
     updates = payload.model_dump(exclude_unset=True)
     current = await ensure_default_ai_mode_settings(session)
-    if updates.get("llm_provider", current.llm_provider) == AssistantProvider.OPENROUTER:
-        key_id = updates.get("llm_credential_id", current.llm_credential_id)
+    provider = updates.get("llm_provider", current.llm_provider)
+    if provider != current.llm_provider:
+        updates.setdefault("llm_credential_id", None)  # a key is for one server: never carry it to another
+    key_id = updates.get("llm_credential_id", current.llm_credential_id)
+    if provider == AssistantProvider.OPENROUTER or key_id is not None:
         await require_credential(credential_service, credentials_session, key_id)
     if "enabled_tools" in updates:
         custom_names = set(await session.scalars(select(AiCustomTool.name)))

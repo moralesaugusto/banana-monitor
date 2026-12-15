@@ -73,14 +73,14 @@ class AssistantService:
         credential_service: CredentialService,
         config: AssistantConfig,
     ) -> str | None:
-        if config.provider != AssistantProvider.OPENROUTER:
-            return None
         if config.credential_id is None:
+            if config.provider != AssistantProvider.OPENROUTER:
+                return None
             raise LLMRequestError("OpenRouter is configured but no API key credential is set")
         secret = await credential_service.get_decrypted(credentials_session, config.credential_id)
         api_key = secret.get("token")
         if not isinstance(api_key, str) or not api_key:
-            raise LLMRequestError("Stored OpenRouter credential has no 'token' field")
+            raise LLMRequestError("The stored API key credential has no 'token' field")
         return api_key
 
     async def _recent_history(self, session: AsyncSession) -> list[dict[str, Any]]:

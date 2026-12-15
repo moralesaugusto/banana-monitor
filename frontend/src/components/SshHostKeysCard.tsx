@@ -14,8 +14,9 @@ export function SshHostKeysCard() {
     <Card className="mt-6 overflow-x-auto">
       <div className="px-4 pt-3 text-sm font-medium text-fg">SSH host keys</div>
       <p className="px-4 pb-2 text-xs text-fg-muted">
-        Auto-login sends no password to a host until you approve the key it presents. Check the fingerprint against the
-        host (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>) before approving.
+        Auto-login sends no password to a host until you approve the key it presents. Before approving, run{' '}
+        <code>cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -</code> on the host: one of the lines must show the same
+        fingerprint.
       </p>
       <table className="w-full text-left text-sm">
         <thead>
@@ -35,6 +36,11 @@ export function SshHostKeysCard() {
               <td className="px-4 py-2 font-mono text-xs text-fg-muted">{key.fingerprint}</td>
               <td className="px-4 py-2 text-xs">
                 {key.approved ? 'approved' : key.changed ? 'key changed, needs approval' : 'needs approval'}
+                {key.approved && key.login_failed && (
+                  <span className="block text-red-600 dark:text-red-400">
+                    No stored login worked. Check the username and password.
+                  </span>
+                )}
               </td>
               <td className="whitespace-nowrap px-4 py-2 text-right">
                 <span className="flex justify-end gap-3">

@@ -19,6 +19,39 @@ export interface DiscoveredCandidate {
   resulting_service_id: number | null
 }
 
+export type ServiceCandidateAttrs = {
+  ip?: string
+  port?: number
+  protocol?: string
+  http?: { server?: string; title?: string; status_code?: string }
+  tls?: { common_name?: string; not_after?: string }
+  suggested_integration_type?: string
+  /** Plain TCP banner read on connect (SSH/FTP/SMTP/etc.) - pure Python,
+   * always attempted for a non-HTTP/TLS open port, no nmap involved. */
+  banner?: string
+  /** Best-effort `nmap -sV` product/version guess for this port, only
+   * present when nmap OS detection is enabled (opt-in, see
+   * docs/discovery.md) - a second opinion alongside the HTTP-probe-based
+   * `http`/`suggested_integration_type` fields above. */
+  nmap_service?: { product?: string; version?: string; extrainfo?: string }
+}
+
+/** Same default guess shown pre-selected in each row's type dropdown - the
+ * single source of truth for both an individual "Accept" and "Accept all". */
+export function defaultServiceType(attrs: ServiceCandidateAttrs): ServiceType {
+  return attrs.protocol === 'https' ? 'https' : attrs.protocol === 'http' ? 'http' : 'tcp'
+}
+
+export function defaultAcceptPayload(candidate: DiscoveredCandidate) {
+  const attrs = candidate.raw_attributes as ServiceCandidateAttrs
+  const serviceType = defaultServiceType(attrs)
+  const config =
+    serviceType === 'tcp'
+      ? { host: attrs.ip, port: attrs.port }
+      : { url: `${serviceType}://${attrs.ip}:${attrs.port}` }
+  return { candidateId: candidate.id, serviceType, config }
+}
+
 export function useDiscoveredCandidates() {
   return useQuery({
     queryKey: ['discovery', 'candidates'],

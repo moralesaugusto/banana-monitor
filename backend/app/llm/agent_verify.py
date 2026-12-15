@@ -146,9 +146,14 @@ async def _check_model(session: AsyncSession, agent: AgentBase, checks: _Checks)
     host, model = endpoint.base_url, endpoint.model
     label = "OpenRouter" if endpoint.provider == AssistantProvider.OPENROUTER else "Ollama host"
     try:
-        models = await list_models(host)
+        api_key = await load_api_key(get_databases(), endpoint.credential_id)
     except LLMRequestError as exc:
-        checks.add("host", "fail", f"{label} is not reachable", f"{host}: {exc}")
+        checks.add("key", "fail", "API key is missing", str(exc))
+        return
+    try:
+        models = await list_models(host, api_key=api_key)
+    except LLMRequestError as exc:
+        checks.add("host", "fail", f"{label} did not list its models", f"{host}: {exc}")
         return
     checks.add("host", "ok", f"{label} answers", f"{host} serves {len(models)} model(s).")
     if not model:
@@ -167,11 +172,6 @@ async def _check_model(session: AsyncSession, agent: AgentBase, checks: _Checks)
                 "Set one on this agent (Model section) or as the agents' default (AI Mode > Settings > "
                 "General), then verify again.",
             )
-            return
-        try:
-            api_key = await load_api_key(get_databases(), endpoint.credential_id)
-        except LLMRequestError as exc:
-            checks.add("key", "fail", "API key is missing", str(exc))
             return
         await _check_latency(host, model, api_key, checks)
     else:

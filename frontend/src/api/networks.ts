@@ -34,6 +34,19 @@ export function useNetworks() {
   })
 }
 
+export interface NetworkSuggestion {
+  interface: string
+  cidr: string
+}
+
+/** The subnets the server itself is connected to. */
+export function useNetworkSuggestions() {
+  return useQuery({
+    queryKey: ['networks', 'suggestions'],
+    queryFn: () => api.get<NetworkSuggestion[]>('/networks/suggestions'),
+  })
+}
+
 export function useDeleteNetwork() {
   const queryClient = useQueryClient()
   return useMutation({
