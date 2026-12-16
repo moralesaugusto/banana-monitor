@@ -4,11 +4,6 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
-
-### Changed
-- "How the agents work" says that web requests can also change a device, and that they wait for approval only if the agent is set to ask before tool calls.
-
 ## [1.8.1] - 2026-12-15
 
 ### Added (easier to try)
@@ -18,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added (learn how agents work)
 - "How the agents work" explains the **harness**: everything around the model that gives it tools, checks its requests, limits it and records what it did, with a link to each part in the app. The README has a short version.
 - The app uses the term where it applies: "Tools and guardrails" is now **Agent harness** (same address), and the Agents, AI settings, Messages, Run history, About and setup wizard texts say what the harness does there.
+
+### Changed (what agents can change)
+- "How the agents work" says that web requests can also change a device, and that they wait for approval only if the agent is set to ask before tool calls.
+- The description of `submit_http_form` lists every method it can send.
 
 ### Changed (clearer names)
 - The agents are shown as "Health inspector" (`bellaco`), "Security investigator" (`sinverguenza`), "Reviewer" and "Reporter", in reports too. A display name you chose is kept, and the names used in message topics do not change. New migration: applied on start.

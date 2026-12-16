@@ -166,10 +166,10 @@ TOOL_GUIDES: dict[str, ToolGuide] = {
     ),
     "submit_http_form": ToolGuide(
         "lan",
-        "Sends an HTTP GET or POST to a service on the LAN, for example to see how a login page behaves.",
+        "Sends an HTTP request to a service on the LAN, for example to see how a login page behaves.",
         (
             _TARGET,
-            "Only the GET and POST methods.",
+            "GET, POST, PUT, PATCH, DELETE or HEAD, so a request can change a device that accepts it.",
             f"Stops after {FORM_SUBMIT_TIMEOUT_SECONDS:.0f} seconds.",
             "Cookies and authorization headers are removed from the response.",
             "A dry run sends nothing.",
