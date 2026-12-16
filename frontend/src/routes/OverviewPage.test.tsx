@@ -122,6 +122,19 @@ describe('OverviewPage', () => {
     expect(screen.getByText('No pending alerts.')).toBeInTheDocument()
   })
 
+  it('keeps the wizard within reach after setup, with how much of it is done', async () => {
+    mockDashboard()
+    server.use(
+      http.get('/api/networks', () => HttpResponse.json([{ id: 1 }])),
+      http.get('/api/integrations', () => HttpResponse.json([])),
+      http.get('/api/alerts/rules', () => HttpResponse.json([])),
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ enabled: false })),
+    )
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Run again' })).toHaveAttribute('href', '/setup')
+    expect(await screen.findByText('2 of 7 steps done')).toBeInTheDocument() // the network and a monitored service
+  })
+
   it('offers the setup wizard until it is dismissed', async () => {
     mockDashboard()
     let sent: unknown

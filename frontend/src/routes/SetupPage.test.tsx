@@ -169,16 +169,52 @@ describe('SetupPage', () => {
     expect(created).toHaveLength(typed ? 1 : 0)
   })
 
-  it('finishing on the last step stops the dashboard offering the wizard', async () => {
-    let sent: unknown
+  async function finishWith(ai: object, act?: () => Promise<void>) {
+    const sent: Record<string, unknown> = {}
+    const record = (name: string) => async ({ request }: { request: Request }) => {
+      sent[name] = await request.json()
+      return HttpResponse.json({})
+    }
     server.use(
-      http.put('/api/system/discovery-settings', async ({ request }) => {
-        sent = await request.json()
-        return HttpResponse.json({ setup_dismissed: true })
-      }),
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ llm_provider: 'ollama', llm_model: 'qwen', ...ai })),
+      http.put('/api/ai-mode/settings', record('settings')),
+      http.put('/api/ai-mode/schedule', record('schedule')),
+      http.put('/api/system/discovery-settings', record('wizard')),
     )
-    renderStep('ai')
-    await userEvent.click(screen.getByRole('button', { name: 'Finish' }))
-    await waitFor(() => expect(sent).toEqual({ setup_dismissed: true }))
+    renderStep('start')
+    await screen.findByLabelText('Loop trigger')
+    await act?.()
+    await userEvent.click(screen.getByRole('button', { name: /^Finish/ }))
+    await waitFor(() => expect(sent.wizard).toEqual({ setup_dismissed: true }))
+    return sent
+  }
+
+  it('starts the workflow and the loop, with a pause of one hour, when a model is connected', async () => {
+    const sent = await finishWith({ enabled: true }, async () => {
+      expect(screen.getByRole('button', { name: 'Finish and start' })).toBeInTheDocument()
+    })
+    expect(sent.schedule).toEqual({ schedule_enabled: true, schedule_interval_seconds: 3600 })
+    expect(sent.settings).toBeUndefined()
+  })
+
+  it('finishes without touching the agents when no model is connected', async () => {
+    const sent = await finishWith({ enabled: false }, async () => {
+      expect(screen.getByLabelText('AI workflow')).toBeDisabled()
+      expect(screen.getByLabelText('Loop trigger')).not.toBeChecked()
+    })
+    expect(Object.keys(sent)).toEqual(['wizard'])
+  })
+
+  it('leaves the loop off for a paid provider unless it is ticked', async () => {
+    const sent = await finishWith({ enabled: true, llm_provider: 'openrouter' }, async () => {
+      expect(screen.getByText(/every run costs money/)).toBeInTheDocument()
+    })
+    expect(sent.schedule).toMatchObject({ schedule_enabled: false })
+  })
+
+  it('switches both off when the workflow is unticked', async () => {
+    const sent = await finishWith({ enabled: true }, () => userEvent.click(screen.getByLabelText('AI workflow')))
+    expect(sent.schedule).toMatchObject({ schedule_enabled: false })
+    expect(sent.settings).toEqual({ enabled: false })
   })
 })

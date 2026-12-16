@@ -318,8 +318,8 @@ async def test_schedule_settings_and_agent_status(
     assert status["run"] is None and status["schedule"]["schedule_enabled"] is False
     states = {a["name"]: a["state"] for a in status["agents"]}
     assert states == {
-        n: "stopped"
-        for n in ("discoverer", "reviewer", "reporter", "bellaco", "sinverguenza", "tajonaso")
+        **{n: "stopped" for n in ("discoverer", "reviewer", "reporter", "bellaco", "sinverguenza")},
+        "tajonaso": "disabled",  # seeded switched off
     }
 
     bad = await client.put("/api/ai-mode/schedule", json={"schedule_interval_seconds": 1})
@@ -333,10 +333,10 @@ async def test_schedule_settings_and_agent_status(
     assert updated.json()["next_run_at"] is not None and updated.json()["max_run_minutes"] == 10
 
     status = (await client.get("/api/ai-mode/status")).json()
-    assert {a["state"] for a in status["agents"]} == {"stopped"}  # AI Mode itself is still off
+    assert {a["state"] for a in status["agents"] if a["enabled"]} == {"stopped"}  # AI Mode is still off
     await client.put("/api/ai-mode/settings", json={"enabled": True})
     status = (await client.get("/api/ai-mode/status")).json()
-    assert {a["state"] for a in status["agents"]} == {"scheduled"}
+    assert {a["state"] for a in status["agents"] if a["enabled"]} == {"scheduled"}
 
     async def slow(**kwargs: object) -> dict:
         await asyncio.sleep(30)
@@ -353,7 +353,8 @@ async def test_schedule_settings_and_agent_status(
     states = {a["name"]: a["state"] for a in status["agents"]}
     assert states == {
         "discoverer": "working",
-        **{n: "waiting" for n in ("reviewer", "reporter", "bellaco", "sinverguenza", "tajonaso")},
+        **{n: "waiting" for n in ("reviewer", "reporter", "bellaco", "sinverguenza")},
+        "tajonaso": "disabled",  # seeded switched off
     }
     assert status["run"]["deadline_at"] > status["run"]["started_at"]
 
@@ -410,7 +411,7 @@ async def test_start_and_stop_one_agent_over_the_api(
         return {a["name"]: a["state"] for a in status["agents"]}
 
     async def until(expected: dict[str, str]) -> None:
-        expected = {**{n: "waiting" for n in ("bellaco", "sinverguenza", "tajonaso")}, **expected}
+        expected = {**{n: "waiting" for n in ("bellaco", "sinverguenza")}, "tajonaso": "disabled", **expected}
         for _ in range(150):
             if await states() == expected:
                 return

@@ -28,6 +28,7 @@ import {
   useUpdateSchedule,
 } from '../../api/aiMode'
 import { PageHeader } from '../../components/PageHeader'
+import { formatPause } from '../../lib/format'
 import { workflowEdges } from '../../lib/workflow'
 import { RunStatusPanel, StateBadge } from './AgentStatus'
 
@@ -164,7 +165,7 @@ function ScheduleNode({ data }: NodeProps<Node<ScheduleNodeData, 'schedule'>>) {
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-sm font-semibold">Loop trigger</div>
-          <div className="mt-0.5 text-xs text-fg-muted">Starts a run, then waits and starts the next</div>
+          <div className="mt-0.5 text-xs text-fg-muted">Starts the agents for you: a run ends, it waits for the pause, then starts the next. Runs never overlap.</div>
         </div>
         <label className="nodrag flex cursor-pointer items-center gap-1 text-xs">
           <input
@@ -196,6 +197,7 @@ function ScheduleNode({ data }: NodeProps<Node<ScheduleNodeData, 'schedule'>>) {
           }}
         />
       </label>
+      <p className="mt-1 text-xs text-fg-muted">Waits {formatPause(schedule.schedule_interval_seconds)} after a run ends.</p>
       {invalid && <p className="mt-1 text-xs text-red-600">30 to 604800 seconds</p>}
       {update.isError && <p className="mt-1 text-xs text-red-600">{update.error.message}</p>}
       <p className="mt-2 text-xs text-fg-muted">
@@ -276,7 +278,7 @@ export function WorkflowPage() {
   const edgeSpecs = useMemo(() => workflowEdges(agents), [agents])
 
   useEffect(() => {
-    if (!status) return
+    if (!status || agents.length === 0) return // the view is fitted once, to the first nodes drawn
     const defaults = defaultPositions(agents, status.schedule.schedule_entry_agent, edgeSpecs)
     setNodes((previous) => {
       const old = new Map(previous.map((n) => [n.id, n.position]))

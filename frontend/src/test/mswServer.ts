@@ -37,7 +37,7 @@ export const server = setupServer(
       agents: [],
       schedule: {
         schedule_enabled: false,
-        schedule_interval_seconds: 21600,
+        schedule_interval_seconds: 3600,
         schedule_entry_agent: 'discoverer',
         max_run_minutes: 30,
         max_targets: 25,

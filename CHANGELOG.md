@@ -4,7 +4,21 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.7.0] - 2026-12-15
+
+### Added (setup wizard starts the agents)
+- The setup wizard has a last step, **Start**: it switches on the AI workflow and the loop trigger, explains both, and lets you choose the pause between runs. Nothing changes until you press Finish, which then opens the AI Workflow page. Without a connected model both are greyed out and you can still finish; with OpenRouter the loop is not ticked, because every run costs money.
+- The Overview page always shows the wizard: the large card until setup is finished or dismissed, then a slim row with how many steps are done and **Run again**.
+
+### Changed
+- The default pause between loop runs is one hour instead of six. Installs still on the old default with the loop off move to it; a loop in use keeps its pause. New migration: run `make migrate`.
+- Agents wait up to 300 seconds for a model reply instead of 120. On a local model with two calls at once, valid replies took up to 110 seconds and slower ones were cut off, which ended runs in an error. A changed timeout is kept; the same migration applies.
+- Tajonaso, the offensive security agent, is switched off on a new installation. Existing installations are not changed.
+- The loop trigger box on the AI Workflow page explains what it does and shows the pause in words.
+
+### Fixed
+- Stopping an agent or a run in the middle of a database write could leave the database locked for up to 30 seconds. The unfinished write is now rolled back at once.
+- The AI Workflow page opened from inside the app could start zoomed in on the loop trigger instead of showing the whole team.
 
 ## [1.6.0] - 2026-12-15
 
@@ -36,8 +50,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed (MCP servers card)
 - The "Show N imported tool(s)" control ran into the server address and was easy to miss. It is now a visible button on its own line under the server, with space above it.
 - The HexStrike tools seeded on a fresh install (and again after Start from scratch) are now attached to a HexStrike MCP server, so they are listed under it on the Tools tab instead of belonging to no server.
-
-### Documented (knowledge base)
 
 ## [1.5.0] - 2026-11-18
 

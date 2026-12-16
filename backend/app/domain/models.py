@@ -392,12 +392,12 @@ class AiModeSettings(Base, TimestampMixin):
     )
     max_run_minutes: Mapped[int] = mapped_column(default=30)
     """Every run (manual or scheduled) is stopped automatically after this long."""
-    llm_call_timeout_seconds: Mapped[float] = mapped_column(default=120.0)
+    llm_call_timeout_seconds: Mapped[float] = mapped_column(default=300.0)
     """How long a single model call may take before it's treated as failed. Self-hosted Ollama on
     modest hardware can need more than the default; raise it rather than the call just failing."""
     schedule_enabled: Mapped[bool] = mapped_column(default=False)
-    schedule_interval_seconds: Mapped[int] = mapped_column(default=21600)
-    """Start a run this long after the previous scheduled one started - the knob that turns this into
+    schedule_interval_seconds: Mapped[int] = mapped_column(default=3600)
+    """Start a run this long after the previous scheduled one finished - the knob that turns this into
     a continuous loop (set it low) or an occasional sweep (set it high); `max_run_minutes`/`max_targets`
     below are what keep a tight loop from running away with LLM calls or host load."""
     schedule_entry_agent: Mapped[str] = mapped_column(default="discoverer")

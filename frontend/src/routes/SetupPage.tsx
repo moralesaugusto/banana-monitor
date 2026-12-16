@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useAiModeSettings, useListModels, useUpdateAiModeSettings } from '../api/aiMode'
+import { useAiModeSettings, useAiStatus, useListModels, useUpdateAiModeSettings, useUpdateSchedule } from '../api/aiMode'
 import { useAlertRules, useCreateAlertRule, type AlertRuleCreate } from '../api/alerts'
 import { useCreateCredential } from '../api/credentials'
 import { useDevices } from '../api/devices'
@@ -13,7 +13,6 @@ import {
 } from '../api/discovery'
 import { useCreateIntegration, useIntegrations, useIntegrationTypes } from '../api/integrations'
 import { useCreateNetwork, useNetworks, useNetworkSuggestions, useScanStatus } from '../api/networks'
-import { useServices } from '../api/services'
 import { useSshHostKeys } from '../api/sshHostKeys'
 import { useScanAll, useScanOverview, useUpdateDiscoverySettings } from '../api/system'
 import type { Network } from '../api/types'
@@ -24,7 +23,9 @@ import { SchemaFieldsForm } from '../components/SchemaForm'
 import { SshHostKeysCard } from '../components/SshHostKeysCard'
 import { TelegramCard } from '../components/TelegramCard'
 import { credentialTypeFor } from '../lib/credentialTypes'
+import { formatPause } from '../lib/format'
 import { defaultValuesForSchema, parseObjectSchema, schemaValuesComplete } from '../lib/schemaForm'
+import { useDoneSteps } from '../lib/setupSteps'
 
 const inputClasses =
   'mt-1 rounded-control border border-line bg-surface px-2 py-1 text-sm text-fg focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent'
@@ -568,6 +569,129 @@ function AiStep() {
   )
 }
 
+const PAUSES = [3600, 6 * 3600, 12 * 3600, 24 * 3600]
+
+/** The last step: switches the agents and their loop on together, so a new installation starts working by itself. */
+function StartStep() {
+  const navigate = useNavigate()
+  const { data: settings } = useAiModeSettings()
+  const { data: status } = useAiStatus()
+  const updateSettings = useUpdateAiModeSettings()
+  const updateSchedule = useUpdateSchedule()
+  const dismiss = useUpdateDiscoverySettings()
+  const [workflow, setWorkflow] = useState(true)
+  const [loopEdit, setLoop] = useState<boolean | null>(null)
+  const [pauseEdit, setPause] = useState<number | null>(null)
+  if (!settings || !status) return null
+
+  const { schedule } = status
+  const hosted = settings.llm_provider === 'openrouter'
+  const workflowOn = settings.enabled && workflow
+  const loopOn = workflowOn && (loopEdit ?? (schedule.schedule_enabled || !hosted))
+  const pause = pauseEdit ?? schedule.schedule_interval_seconds
+  const pending = updateSettings.isPending || updateSchedule.isPending || dismiss.isPending
+
+  async function finish() {
+    if (settings?.enabled) {
+      await updateSchedule.mutateAsync({ schedule_enabled: loopOn, schedule_interval_seconds: pause })
+      if (!workflowOn) await updateSettings.mutateAsync({ enabled: false })
+    }
+    await dismiss.mutateAsync({ setup_dismissed: true })
+    navigate(workflowOn ? '/ai/workflow' : '/')
+  }
+
+  return (
+    <StepCard title="Put Banana to work" text="Choose what runs by itself from now on. Nothing here changes until you finish.">
+      {!settings.enabled && (
+        <p className="rounded-control border border-amber-500/40 p-3 text-sm">
+          The AI agents need a model first.{' '}
+          <Link to="/setup?step=ai" className="font-medium text-accent-strong hover:underline">
+            Connect one in the AI step
+          </Link>
+          , or finish without them: monitoring and alerts work on their own.
+        </p>
+      )}
+      <label className="flex items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          aria-label="AI workflow"
+          checked={workflowOn}
+          disabled={!settings.enabled}
+          onChange={(e) => setWorkflow(e.target.checked)}
+        />
+        <span>
+          <span className="font-medium">AI workflow</span>{' '}
+          {settings.enabled && <span className="text-fg-muted">using {settings.llm_model}</span>}
+          <span className="block max-w-2xl text-fg-muted">
+            A team of agents that work in turn: they find devices, identify services, check health and security, and write
+            a report. Installing updates on a host always waits for your approval. Tajonaso, the offensive security agent,
+            is not part of this.
+          </span>
+        </span>
+      </label>
+      <label className="flex items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          aria-label="Loop trigger"
+          checked={loopOn}
+          disabled={!workflowOn}
+          onChange={(e) => setLoop(e.target.checked)}
+        />
+        <span>
+          <span className="font-medium">Loop trigger</span>
+          <span className="block max-w-2xl text-fg-muted">
+            Starts the agents for you, again and again: a run ends, Banana waits for the pause below, then the next run
+            starts. Runs never overlap. With it off, agents run only when you click Run.
+          </span>
+          {hosted && (
+            <span className="mt-1 block max-w-2xl text-amber-700 dark:text-amber-400">
+              Your agents use OpenRouter, so every run costs money.
+            </span>
+          )}
+        </span>
+      </label>
+      <label className="ml-6 flex flex-col self-start text-sm">
+        Pause between runs
+        <select
+          className={inputClasses}
+          value={pause}
+          disabled={!loopOn}
+          onChange={(e) => setPause(Number(e.target.value))}
+        >
+          {[...new Set([...PAUSES, schedule.schedule_interval_seconds])]
+            .sort((a, b) => a - b)
+            .map((seconds) => (
+              <option key={seconds} value={seconds}>
+                {formatPause(seconds)}
+              </option>
+            ))}
+        </select>
+      </label>
+      {loopOn && (
+        <p className="ml-6 max-w-2xl text-sm text-fg-muted">
+          {schedule.last_scheduled_at
+            ? 'The next run starts once the pause since the last one has passed.'
+            : 'The first run starts a few seconds after you finish.'}{' '}
+          The pause counts from the end of a run and keeps your model server from being busy all the time. Each run covers
+          up to {schedule.max_targets} devices and stops after {schedule.max_run_minutes} minutes at most; the next one
+          continues with the devices that are left. Change all of this later on the AI Workflow page and in AI settings.
+        </p>
+      )}
+      <button
+        type="button"
+        className={`${primaryButtonClasses} self-start`}
+        disabled={pending}
+        onClick={() => finish().catch(() => {}) /* shown below from the mutations */}
+      >
+        {loopOn ? 'Finish and start' : 'Finish'}
+      </button>
+      <ErrorText error={updateSchedule.error ?? updateSettings.error ?? dismiss.error} />
+    </StepCard>
+  )
+}
+
 const STEPS = [
   { key: 'network', label: 'Network', Step: NetworkStep },
   { key: 'credentials', label: 'Logins', Step: CredentialsStep },
@@ -575,30 +699,11 @@ const STEPS = [
   { key: 'review', label: 'Review', Step: ReviewStep },
   { key: 'alerts', label: 'Alerts', Step: AlertsStep },
   { key: 'ai', label: 'AI', Step: AiStep },
+  { key: 'start', label: 'Start', Step: StartStep },
 ] as const
-
-/** Which steps already have something configured, read from the real data so a rerun starts out ticked. */
-function useDoneSteps(): Record<(typeof STEPS)[number]['key'], boolean> {
-  const { data: networks } = useNetworks()
-  const { data: integrations } = useIntegrations()
-  const { data: devices } = useDevices()
-  const { data: services } = useServices()
-  const { data: rules } = useAlertRules()
-  const { data: ai } = useAiModeSettings()
-  return {
-    network: (networks?.length ?? 0) > 0,
-    credentials: integrations?.some((i) => i.credential_id !== null) ?? false,
-    scan: devices?.some((d) => d.network_id !== null) ?? false,
-    review: services?.some((s) => s.managed) ?? false,
-    alerts: rules?.some((r) => r.enabled) ?? false,
-    ai: ai?.enabled ?? false,
-  }
-}
 
 export function SetupPage() {
   const [params, setParams] = useSearchParams()
-  const navigate = useNavigate()
-  const dismiss = useUpdateDiscoverySettings()
   const done = useDoneSteps()
   const index = Math.max(0, STEPS.findIndex((s) => s.key === params.get('step')))
   const { key, Step } = STEPS[index]
@@ -609,7 +714,7 @@ export function SetupPage() {
     <div className="max-w-4xl">
       <PageHeader
         title="Set up Banana"
-        description="Every step is optional and saved as you go. Leave whenever you like and come back from About."
+        description="Every step is optional and saved as you go. Leave whenever you like and come back from Overview."
       />
       <ol className="mt-6 flex flex-wrap gap-2">
         {STEPS.map((step, i) => (
@@ -635,19 +740,12 @@ export function SetupPage() {
         <button type="button" className={secondaryButtonClasses} disabled={index === 0} onClick={() => goTo(index - 1)}>
           Back
         </button>
-        <button
-          type="button"
-          className={primaryButtonClasses}
-          disabled={dismiss.isPending}
-          onClick={() => {
-            if (isLast) dismiss.mutate({ setup_dismissed: true }, { onSuccess: () => navigate('/') })
-            else goTo(index + 1)
-          }}
-        >
-          {isLast ? 'Finish' : done[key] ? 'Next' : 'Skip'}
-        </button>
+        {!isLast && (
+          <button type="button" className={primaryButtonClasses} onClick={() => goTo(index + 1)}>
+            {done[key] ? 'Next' : 'Skip'}
+          </button>
+        )}
       </div>
-      <ErrorText error={dismiss.error} />
     </div>
   )
 }

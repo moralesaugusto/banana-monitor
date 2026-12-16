@@ -16,7 +16,7 @@ Configuration that is secret or environment-specific lives in `.env` (see `.env.
 
 Every fresh install seeds an AI Mode agent named **Tajonaso**, wired to call out to an external offensive-security tool server (HexStrike AI) that you have to run and configure separately - Banana ships no exploitation code itself. Unlike the other agents, Tajonaso runs without a human-approval gate once started.
 
-It does nothing unless you enable AI Mode in Settings, point its tool server at an instance you control, and start it (AI Mode > Agents). **Only ever point it at systems you own or are explicitly authorized to test.** If you don't want this capability in your install at all, delete the Tajonaso agent (AI Mode > Agents) and don't configure a tool server for it.
+It is switched off on a fresh install. It does nothing unless you enable AI Mode in Settings, switch the agent on, point its tool server at an instance you control, and start it (AI Mode > Agents). **Only ever point it at systems you own or are explicitly authorized to test.** If you don't want this capability in your install at all, delete the Tajonaso agent (AI Mode > Agents) and don't configure a tool server for it.
 
 ## Features
 
@@ -99,13 +99,14 @@ make run       # same as: cd backend && uv run banana
 
 Running the app needs no other step.
 
-Then open https://localhost:8000 (a self-signed certificate is generated on first run). After signing in, the dashboard offers an optional setup wizard: network, logins, scan, what to monitor, alerts and AI. [`INSTRUCTIONS.md`](INSTRUCTIONS.md) has the full walkthrough, including the development setup with hot reload.
+Then open https://localhost:8000 (a self-signed certificate is generated on first run). After signing in, the dashboard offers an optional setup wizard: network, logins, scan, what to monitor, alerts, AI, and a last step that starts the agents in a loop (a run, a one hour pause, the next run). [`INSTRUCTIONS.md`](INSTRUCTIONS.md) has the full walkthrough, including the development setup with hot reload.
 
 ## Documentation
 
 | | |
 |---|---|
 | [`INSTRUCTIONS.md`](INSTRUCTIONS.md) | Install, configure and run locally |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
 
 ## Development
 

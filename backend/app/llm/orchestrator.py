@@ -46,7 +46,7 @@ from app.reports.run_report import collect_scopes, run_digest, save_run_reports
 
 logger = get_logger(__name__)
 
-LLM_TIMEOUT_SECONDS = 120.0
+LLM_TIMEOUT_SECONDS = 300.0
 APPROVAL_TIMEOUT_SECONDS = 600.0
 MAX_RUN_SECONDS = 1800.0
 TOOL_CONCURRENCY = 4

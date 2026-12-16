@@ -18,6 +18,7 @@ import {
 import { PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
 import { SummaryTile } from '../components/SummaryTile'
+import { useDoneSteps } from '../lib/setupSteps'
 
 type Overview = NonNullable<ReturnType<typeof useOverview>['data']>
 
@@ -156,18 +157,40 @@ function AboutSystem() {
   )
 }
 
-/** Offers the setup wizard until it is finished or dismissed. */
+/** Keeps the wizard within reach once it was finished or dismissed. */
+function SetupAgain() {
+  const done = Object.values(useDoneSteps())
+  return (
+    <Card className="mt-6 flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+      <span>
+        <span className="font-medium">Setup wizard</span>{' '}
+        <span className="text-fg-muted">
+          {done.filter(Boolean).length} of {done.length} steps done
+        </span>
+      </span>
+      <Link
+        to="/setup"
+        className="rounded-control border border-line bg-surface px-3 py-1.5 font-medium text-fg hover:bg-fg-subtle/10"
+      >
+        Run again
+      </Link>
+    </Card>
+  )
+}
+
+/** Offers the setup wizard: prominently until it is finished or dismissed, as a slim row afterwards. */
 function SetupOffer() {
   const { data: settings } = useDiscoverySettings()
   const update = useUpdateDiscoverySettings()
-  if (!settings || settings.setup_dismissed) return null
+  if (!settings) return null
+  if (settings.setup_dismissed) return <SetupAgain />
   return (
     <Card className="mt-6 flex flex-wrap items-center justify-between gap-4 p-5">
       <div>
         <h2 className="text-base font-semibold">Set up Banana</h2>
         <p className="mt-1 text-sm text-fg-muted">
-          Find your devices, choose what to monitor and turn on alerts. Every step is optional, and you can run it again
-          from About.
+          Find your devices, choose what to monitor, turn on alerts and start the AI agents. Every step is optional, and you
+          can run it again from here.
         </p>
       </div>
       <div className="flex items-center gap-3">

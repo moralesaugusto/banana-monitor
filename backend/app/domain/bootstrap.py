@@ -349,6 +349,7 @@ async def _seed_tajonaso(session: AsyncSession) -> None:
             AiAgent(
                 name="tajonaso",
                 display_name="Tajonaso",
+                enabled=False,  # offensive testing: an administrator switches it on deliberately
                 role="Offensive security testing against the LAN via HexStrike AI",
                 system_prompt=TAJONASO_PROMPT,
                 provider="ollama",

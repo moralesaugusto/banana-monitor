@@ -21,6 +21,7 @@ from app.llm.orchestrator import get_context, run_agent
 @pytest.fixture
 async def databases():
     dbs = get_databases()
+    await dbs.apply_pragmas()  # WAL, as in the app: these tests cancel agents in the middle of a write
     async with dbs.app_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with dbs.app_session_factory() as session:
@@ -226,8 +227,8 @@ async def test_run_can_be_stopped_by_hand_and_reports_agent_states(
     assert context is not None
     assert context.agent_state == {
         "discoverer": "llm",
-        **{n: "waiting" for n in ("reviewer", "reporter", "bellaco", "sinverguenza", "tajonaso")},
-    }
+        **{n: "waiting" for n in ("reviewer", "reporter", "bellaco", "sinverguenza")},
+    }  # tajonaso is seeded switched off
     assert context.deadline > context.started_at
 
     context.stop()

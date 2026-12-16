@@ -27,6 +27,12 @@ def _make_engine(url: str) -> AsyncEngine:
     def _enable_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
+    # A cancelled request or agent drops its connection without a rollback, and SQLite then keeps the write
+    # lock until the connection is garbage-collected: every other write waits, up to the 30 s above.
+    @event.listens_for(engine.sync_engine, "invalidate")
+    def _release_write_lock(dbapi_connection: Any, _connection_record: Any, _exception: Any) -> None:
+        dbapi_connection.rollback()
+
     return engine
 
 
