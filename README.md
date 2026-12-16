@@ -55,7 +55,19 @@ python3 banana.py
 2. Sign in with `admin` / `admin` and choose a new password.
 3. Follow the setup wizard: it finds your devices and turns on alerts.
 
-**No AI model yet?** Open **Alerts > Reports > See an example** to read a full report straight away.
+### Open it from other computers
+
+Banana listens only on the machine it runs on. To reach it from your network, sign in there first and change the password. Then create a file called `.env` next to `banana.py` with this line, and start Banana again:
+
+```
+BANANA_HOST=0.0.0.0
+```
+
+Open `https://<the machine's IP>:8000` from the other computer. If it does not load, check that the firewall allows port 8000. Do this only on a network you trust, never on the internet.
+
+### Try it without an AI model
+
+Open **Alerts > Reports > See an example** to read a full report straight away.
 
 ## The agents
 
@@ -99,7 +111,7 @@ All data shown is invented.
 
 ## Security
 
-- Made for a trusted network. Do not expose it to the internet. It listens on this machine only, until you change `BANANA_HOST`.
+- Made for a trusted network. Do not expose it to the internet. It listens on this machine only, until you [change `BANANA_HOST`](#open-it-from-other-computers).
 - There is one administrator account.
 
 ## Tajonaso, the optional offensive agent
