@@ -8,8 +8,8 @@ class Settings(BaseSettings):
     # .env is looked up in the working directory (backend/) and in the repository root.
     model_config = SettingsConfigDict(env_prefix="BANANA_", env_file=("../.env", ".env"), extra="ignore")
 
-    # Loopback by default: the dashboard is reachable from the LAN only when BANANA_HOST says so.
-    host: str = "127.0.0.1"
+    # Every interface, so the dashboard opens from other computers on the LAN; 127.0.0.1 keeps it local.
+    host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "INFO"
     log_json: bool = False

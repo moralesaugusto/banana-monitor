@@ -8,6 +8,7 @@ What changed in each release, in short. The newest is first.
 - Banana reads the operating system, pending updates and SSH root password login itself, so a model cannot invent or forget them.
 - The inspectors do a full check on every run, also when the scan finds nothing wrong.
 - Local models: one request at a time by default, and endless replies are cut off. Existing installations keep their setting.
+- Banana opens from other computers on your network by default. Change the default password right after the first start, or set `BANANA_HOST=127.0.0.1` to keep it on one machine.
 - A run that reaches its time limit still gets its analysis.
 - Fixed: Banana's own logins are no longer reported as an attack, and a host that could not be checked is no longer called healthy.
 

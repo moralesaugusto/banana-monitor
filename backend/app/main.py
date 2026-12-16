@@ -75,7 +75,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning(
             "listening_beyond_localhost",
             host=settings.host,
-            note="The dashboard is reachable from the network; set BANANA_ALLOWED_HOSTS and use a firewall.",
+            note="The dashboard is reachable from the network. Change the default password right away; "
+            "BANANA_HOST=127.0.0.1 keeps it on this machine.",
         )
 
     await asyncio.to_thread(upgrade_all)

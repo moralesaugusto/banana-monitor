@@ -57,13 +57,15 @@ python3 banana.py
 
 ### Open it from other computers
 
-Banana listens only on the machine it runs on. To reach it from your network, sign in there first and change the password. Then create a file called `.env` next to `banana.py` with this line, and start Banana again:
+Open `https://<the machine's IP>:8000`. If it does not load, check that the firewall allows port 8000.
+
+**Sign in and change the password right after the first start:** until then, anyone on your network can sign in with `admin` / `admin`. Use Banana only on a network you trust, never on the internet.
+
+To keep it on this machine only, create a file called `.env` next to `banana.py` with this line, and start Banana again:
 
 ```
-BANANA_HOST=0.0.0.0
+BANANA_HOST=127.0.0.1
 ```
-
-Open `https://<the machine's IP>:8000` from the other computer. If it does not load, check that the firewall allows port 8000. Do this only on a network you trust, never on the internet.
 
 ### Try it without an AI model
 
@@ -111,7 +113,7 @@ All data shown is invented.
 
 ## Security
 
-- Made for a trusted network. Do not expose it to the internet. It listens on this machine only, until you [change `BANANA_HOST`](#open-it-from-other-computers).
+- Made for a trusted network. Do not expose it to the internet. Other computers on your network can open it, unless you [keep it on this machine](#open-it-from-other-computers).
 - There is one administrator account.
 
 ## Tajonaso, the optional offensive agent
