@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- "How the agents work" says that web requests can also change a device, and that they wait for approval only if the agent is set to ask before tool calls.
+
 ## [1.8.1] - 2026-12-15
 
 ### Added (easier to try)

@@ -26,8 +26,8 @@ const HARNESS = [
 /** In the order a call really meets them: see orchestrator._run_tool and tool_pipeline.trace_call. */
 const TOOL_GATES = [
   { title: 'Does this agent hold the tool?', body: 'The model is only offered the tools enabled for that agent. Asking for any other name is refused, however it is worded.' },
-  { title: 'May the agent change hosts?', body: 'Only apply_updates changes a machine. An agent without "May change hosts" cannot use it, whatever the model asks.' },
-  { title: 'Does a human approve it?', body: 'Host-changing tools always wait for a person. Other tools wait only if the agent is set to ask before tool calls. The run pauses until you answer.' },
+  { title: 'May the agent change hosts?', body: 'apply_updates, which installs updates, needs "May change hosts" on the agent, whatever the model asks. Web requests (submit_http_form) are not covered by this step, although some can change a device.' },
+  { title: 'Does a human approve it?', body: 'Installing updates always waits for a person. Other tools, web requests included, wait only if the agent is set to ask before tool calls. The run pauses until you answer.' },
   { title: 'Do your guardrails allow the arguments?', body: 'Your regular-expression rules look at every argument value, including list items such as nmap flags. A rule covers custom and host-inspection tools by default, or every tool if you set it to.' },
   { title: 'Is the internet allowed?', body: 'Web tools stop at the administrator\'s kill switch, which no agent can change.' },
   { title: 'Do the tool\'s own checks pass?', body: 'This is where most refusals happen: the target must be inside a configured network, nmap flags must be on an allowlist, an SSH command must be read-only, a URL must be public. Each tool has its own.' },
