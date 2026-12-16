@@ -131,7 +131,7 @@ async def add_network_credential(
 ) -> NetworkCredentialBinding:
     """Attaches a credential this network's discovery scan should try against
     any host it finds with SSH open, in `priority` order - see
-    docs/decisions.md "Auto-login on discovery". Only checks the credential
+    internal notes "Auto-login on discovery". Only checks the credential
     exists; never decrypts it here."""
     await _get_or_404(session, network_id)
     if await credentials_session.get(Credential, payload.credential_id) is None:

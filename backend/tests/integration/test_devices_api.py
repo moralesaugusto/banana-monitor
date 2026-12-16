@@ -5,9 +5,9 @@ from httpx import AsyncClient
 
 from app.db.session import get_databases
 from app.discovery.reachability import INACTIVE_AFTER
-from app.domain.enums import EntityType, HealthStatus
+from app.domain.enums import CandidateType, EntityType, HealthStatus
 from app.domain.metrics_models import MetricSample
-from app.domain.models import Device, utcnow
+from app.domain.models import Device, DiscoveredCandidate, utcnow
 
 
 @pytest.mark.asyncio
@@ -180,3 +180,29 @@ async def test_a_device_down_and_unseen_for_long_enough_is_marked_inactive(clien
         await session.commit()
     recovered = (await client.get(f"/api/devices/{device['id']}")).json()
     assert recovered["inactive"] is False  # back up clears the flag immediately
+
+
+@pytest.mark.asyncio
+async def test_a_device_named_after_its_ip_gets_a_suggested_name(client: AsyncClient) -> None:
+    for ip, name in (("10.0.0.7", "10.0.0.7"), ("10.0.0.8", "nas")):
+        await client.post(
+            "/api/devices", json={"display_name": name, "device_type": "other", "primary_ip": ip}
+        )
+    async with get_databases().app_session_factory() as session:
+        for ip in ("10.0.0.7", "10.0.0.8"):
+            session.add(
+                DiscoveredCandidate(
+                    candidate_type=CandidateType.SERVICE,
+                    discovered_via="http_probe",
+                    raw_attributes={"ip": ip, "port": 80, "http": {"title": "Printer 400"}},
+                    fingerprint=f"service:{ip}:80",
+                )
+            )
+        await session.commit()
+    rows = {d["primary_ip"]: d for d in (await client.get("/api/devices")).json()}
+    assert rows["10.0.0.7"]["suggested_name"] == "Printer 400"
+    assert rows["10.0.0.8"]["suggested_name"] is None
+
+    await client.patch(f"/api/devices/{rows['10.0.0.7']['id']}", json={"display_name": "Printer 400"})
+    renamed = next(d for d in (await client.get("/api/devices")).json() if d["primary_ip"] == "10.0.0.7")
+    assert (renamed["display_name"], renamed["suggested_name"]) == ("Printer 400", None)

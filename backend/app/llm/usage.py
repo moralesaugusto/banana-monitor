@@ -134,7 +134,7 @@ async def openrouter_catalog() -> list[dict[str, Any]]:
 
 
 async def check_cost_budget(databases: Databases) -> None:
-    """Alert-only (docs/decisions.md): never blocks a run. Fires the Telegram notification at
+    """Alert-only (internal notes): never blocks a run. Fires the Telegram notification at
     most once per crossing - cost_budget_alert_sent stays true until the budget changes or the
     counters are reset (app.api.routes.ai_mode, app.api.routes.ai_cost), so staying over budget
     for many calls in a row does not mean many notifications."""

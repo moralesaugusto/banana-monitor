@@ -1,4 +1,4 @@
-.PHONY: run dev dev-backend dev-backend-http dev-backend-https dev-frontend build test lint check migrate venv
+.PHONY: run dev dev-backend dev-backend-http dev-backend-https dev-frontend build test lint check migrate venv release
 
 # Address the dev servers bind to. Override with `make dev-backend BIND_HOST=0.0.0.0` to reach it from the LAN
 # (the dashboard has a login, but think before exposing it).
@@ -37,6 +37,13 @@ dev:
 
 build: frontend/node_modules
 	cd frontend && npm run build
+
+# The download for a GitHub release: the committed source plus the built web pages, so users do not need
+# Node.js. The fixed file name keeps the "latest" download link in the README working.
+release: build
+	git archive --prefix=banana-monitor/ -o banana-monitor.tar HEAD
+	tar -rf banana-monitor.tar --owner=0 --group=0 --transform 's,^,banana-monitor/,' frontend/dist
+	gzip -f banana-monitor.tar
 
 frontend/node_modules: frontend/package-lock.json
 	cd frontend && npm ci

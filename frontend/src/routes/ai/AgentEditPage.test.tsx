@@ -73,7 +73,7 @@ describe('AgentEditPage', () => {
     await user.type(screen.getByPlaceholderText('http://localhost:11434/v1'), 'http://gpu:11434/v1')
     await user.click(screen.getByRole('button', { name: 'Load models' }))
     expect(await screen.findByText('1 model(s) on http://gpu:11434/v1')).toBeInTheDocument()
-    await user.type(screen.getByLabelText(/^Model \(empty/), 'qwen3:8b')
+    await user.selectOptions(screen.getByLabelText('Available models'), 'qwen3:8b')
     await user.click(screen.getByRole('button', { name: 'Add agent' }))
 
     expect(await screen.findByText('DETAIL')).toBeInTheDocument()

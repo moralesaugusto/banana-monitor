@@ -5,13 +5,14 @@ import { useAbout, useResetInventory, useSetMaxDbSize } from '../api/about'
 import { useOuiStatus, useUpdateOuiRegistry } from '../api/discovery'
 import { Card } from '../components/Card'
 import { PageHeader } from '../components/PageHeader'
+import { WhatBananaDoes } from '../components/WhatBananaDoes'
 import { SaveBar } from '../components/SaveBar'
 import { CleanupCard } from './CleanupCard'
 
 const rowClasses = 'flex items-center justify-between gap-4 border-b border-line px-4 py-2.5 last:border-b-0'
 
 /** The IEEE OUI vendor registry used to label discovered devices by MAC
- * (docs/discovery.md) lives here rather than on the Discovery page itself -
+ * (internal notes) lives here rather than on the Discovery page itself -
  * it's a one-off system-level maintenance action, not part of reviewing
  * what a scan just found. */
 function VendorDatabaseCard() {
@@ -27,8 +28,8 @@ function VendorDatabaseCard() {
     <Card className="p-4">
       <div className="text-sm font-medium text-fg">IEEE OUI vendor database</div>
       <p className="mt-1 text-xs text-fg-muted">
-        Maps a discovered device's MAC address to a vendor name (e.g. "Raspberry Pi Foundation"). Never
-        downloaded automatically — see <code className="font-mono">docs/discovery.md</code>.
+        Maps a discovered device's MAC address to a vendor name (e.g. "Raspberry Pi Foundation"). It is
+        downloaded from the IEEE only when you click the button, so nothing contacts the internet on its own.
       </p>
       <div className="mt-3 flex items-center gap-3">
         <button
@@ -167,7 +168,7 @@ function SecurityCard() {
       ))}
       <p className="px-4 py-3 text-xs text-fg-muted">
         This installation stores SSH and API credentials. Back up the master key separately from the data
-        directory; without it stored credentials cannot be decrypted. See docs/credentials.md.
+        directory; without it stored credentials cannot be decrypted.
       </p>
     </Card>
   )
@@ -259,6 +260,7 @@ export function AboutPage() {
       <PageHeader title="About" description="Version, runtime, and maintenance actions for this installation." />
 
       <div className="mt-6 flex flex-col gap-6">
+        <WhatBananaDoes />
         <VersionCard />
         <SetupCard />
         <SecurityCard />

@@ -3,7 +3,7 @@ import contextlib
 
 COMMON_PORTS: list[int] = [
     22,
-    53,  # DNS - see docs/discovery.md for why a TCP connect-scan signal was chosen over an active probe
+    53,  # DNS - see internal notes for why a TCP connect-scan signal was chosen over an active probe
     80,
     443,
     445,

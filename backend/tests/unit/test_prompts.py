@@ -102,8 +102,8 @@ SYSTEM_PROMPT_BASE_TEXT = (
 )
 SYSTEM_PROMPT_READ_ONLY_TEXT = SYSTEM_PROMPT_BASE_TEXT + (
     " You are currently in read-only mode: you have no write tools at all, only "
-    "read ones. If asked to change something, say that full access (god mode) "
-    "must be turned on first, under AI Mode > Settings > Chat assistant."
+    "read ones. If asked to change something, say that full access "
+    "must be turned on first, under Settings > AI > Chat assistant."
 )
 SYSTEM_PROMPT_FULL_ACCESS_TEXT = SYSTEM_PROMPT_BASE_TEXT + (
     " Full access is on: you may also perform the curated safe write actions "

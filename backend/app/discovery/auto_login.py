@@ -5,9 +5,9 @@ Two credential sources feed this, tried in this order for a given host:
 
 1. `NetworkCredentialBinding` - an ordered list of credentials bound to a *network*, tried only against
    that network's SSH-open hosts (`attempt_ssh_auto_login`). SSH-only, unchanged from how this worked
-   before the credential wallet existed - see docs/decisions.md "Auto-login on discovery".
+   before the credential wallet existed - see internal notes "Auto-login on discovery".
 2. The credential wallet - any Integration saved with a credential but no host (see
-   docs/credentials.md's "Credential wallet" section). Unlike network bindings, a wallet credential
+   internal notes' "Credential wallet" section). Unlike network bindings, a wallet credential
    isn't scoped to one network: it's tried against any host, on any network, that this scan thinks
    looks like the matching plugin's kind of service (`attempt_wallet_login`, driven by
    `fingerprint.suggest_integration_type`'s port/banner guess). Works for every plugin that both takes a
@@ -20,7 +20,7 @@ Device is promoted to managed - no human step either way.
 **This is credential spraying against your own LAN, and the docs say so plainly rather than softening
 it.** Trying every stored credential against every host that looks like it might accept that kind of
 credential is acceptable only because this is a trusted single-admin home network with a small number of
-hosts/credentials - see docs/decisions.md and docs/credentials.md. Bounded by the same per-host
+hosts/credentials - see internal notes and internal notes. Bounded by the same per-host
 concurrency the scanner already applies and a short per-attempt timeout, so a run of this can't become a
 lockout storm.
 
@@ -28,7 +28,7 @@ Only `generic_ssh` gets the host-key trust gate (`_host_key_trusted`): it's the 
 of pinning a host's identity before any secret is sent. The other plugins have no equivalent today, so
 their wallet probing is bounded only by the timeout and the fact that the attempted credential's secret
 is sent over TLS that the probe deliberately does not verify (there's no pinned certificate for a host
-discovery hasn't configured yet) - the same trade-off docs/integrations.md already documents for each of
+discovery hasn't configured yet) - the same trade-off internal notes already documents for each of
 those plugins' own `verify_tls` setting, just applied at probe time instead of poll time.
 """
 
@@ -67,7 +67,7 @@ def _is_wallet_integration(integration: Integration) -> bool:
 
 async def _wallet_integrations(session: AsyncSession, integration_type: str) -> list[Integration]:
     """Enabled integrations of this type with no host - i.e. saved as a credential-wallet entry
-    (see docs/credentials.md). Disabling one, like any other Integration, is how a user pauses it
+    (see internal notes). Disabling one, like any other Integration, is how a user pauses it
     without deleting the stored credential."""
     result = await session.execute(
         select(Integration)

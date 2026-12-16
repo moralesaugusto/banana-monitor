@@ -9,8 +9,18 @@ import { explainStep } from './Trace'
 const LOOP = [
   { title: '1. Observe', body: 'The model receives the instructions (system prompt), the message it was given, and everything that has happened so far in this turn.' },
   { title: '2. Decide', body: 'It picks the next move: call a tool such as nmap, or stop and write an answer. It is guessing the most useful next step, like an engineer would.' },
-  { title: '3. Act', body: 'This application checks the request against the guardrails, runs the real command, and captures the output.' },
+  { title: '3. Act', body: 'The harness checks the request against the guardrails, runs the real command, and captures the output.' },
   { title: '4. Learn', body: 'The output goes back to the model as a new message. It reads it, and the loop repeats until it is done or hits its loop limit.' },
+]
+
+/** What the harness adds to the model, and where to see each part in the app. */
+const HARNESS = [
+  { title: 'Instructions and context', body: 'The system prompt and the messages the model reads before it answers.', to: '/ai/agents', where: 'Agents' },
+  { title: 'Tools', body: 'The only way the model can affect anything. Each agent gets only the tools you switch on for it.', to: '/ai/tools', where: 'Agent harness' },
+  { title: 'Checks and approval', body: 'Every tool request is checked before it runs. Installing updates always waits for a person.', to: '/ai/messages', where: 'Messages' },
+  { title: 'Limits', body: 'How long a run may take, how many model calls an agent may make, and a switch that blocks the internet.', to: '/ai/config', where: 'AI settings' },
+  { title: 'Memory', body: 'A model forgets everything between calls. The harness stores notes and hands them back when they are useful.', to: '/ai/knowledge', where: 'Knowledge' },
+  { title: 'Record', body: 'Every model reply and tool call is saved, so you can check how the agent reached its answer.', to: '/ai/runs', where: 'Run history' },
 ]
 
 /** In the order a call really meets them: see orchestrator._run_tool and tool_pipeline.trace_call. */
@@ -27,7 +37,7 @@ const TOOL_GATES = [
 const TIMING_CONCEPTS = [
   { title: 'Independent loops', body: 'Every enabled agent runs as its own task on the same event loop, started the moment a run begins. They are concurrent, not sequential: one agent running a tool or waiting on the model never blocks another agent from doing the same at the same time.' },
   { title: 'Reacting, not calling', body: 'An agent only wakes up when a message matching its subscription lands in its own queue. Publishing never waits for a reply, so a fast agent can publish several messages before a slower one has even read its first.' },
-  { title: 'Model-call gate', body: 'Every agent on one Ollama host shares the same GPU, so at most a few model calls run at once across the whole run - 2 by default. OpenRouter is a hosted API that tolerates more, so its default is 4. Both are configurable under AI Settings > Settings ("Max concurrent Ollama/OpenRouter calls"), independently of each other.' },
+  { title: 'Model-call gate', body: 'Every agent on one Ollama host shares the same GPU, so at most a few model calls run at once across the whole run - 2 by default. OpenRouter is a hosted API that tolerates more, so its default is 4. Both are configurable under Settings > AI ("Max concurrent Ollama/OpenRouter calls"), independently of each other.' },
   { title: 'Tool-call gate', body: 'Separately, up to 4 tool calls run at once across the whole run - whether that is one agent’s turn asking for several tools, or several agents each mid-tool-call at the same moment.' },
   { title: 'Time limits, three levels', body: 'A run has an overall deadline ("Time limit per run"). Each agent has its own "Loop limit": how many model calls it may make answering one message before it is forced to stop and answer anyway. Each individual model call has its own "Model call timeout".' },
   { title: 'Live activity, not just busy/idle', body: 'The Workflow and Map pages show each agent’s actual activity - Waiting on model reply, Running tool call(s), or Held for approval - instead of a single working/waiting flag, so a stuck Ollama call looks different from a long-running nmap scan.' },
@@ -101,7 +111,7 @@ export function AiLearnPage() {
   return (
     <div>
       <PageHeader
-        title="How it works"
+        title="How the agents work"
         description="An AI agent is a language model in a loop with tools. A team of agents is several of those loops, running concurrently, that coordinate only by publishing and subscribing to messages. This page explains both, how their timing and concurrency limits work, and replays a real run from your network."
       />
 
@@ -111,6 +121,27 @@ export function AiLearnPage() {
           <Card key={s.title} className="p-4">
             <div className="text-sm font-semibold text-fg">{s.title}</div>
             <p className="mt-2 text-sm text-fg-muted">{s.body}</p>
+          </Card>
+        ))}
+      </div>
+
+      <h3 className="mt-6 text-base font-semibold">The model and its harness</h3>
+      <p className="mt-2 max-w-3xl text-sm text-fg-muted">
+        The model only reads text and writes text. Everything around it that turns it into an agent is called the{' '}
+        <strong className="font-semibold text-fg">harness</strong>: it runs the loop above, offers the tools, checks each
+        request, and stops the agent when a limit is reached. Here, Banana is the harness. You can swap the model and keep
+        the same harness, and the same model can do well or badly depending on the harness around it.
+      </p>
+      <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {HARNESS.map((s) => (
+          <Card key={s.title} className="p-4">
+            <div className="text-sm font-semibold text-fg">{s.title}</div>
+            <p className="mt-2 text-sm text-fg-muted">
+              {s.body}{' '}
+              <Link className="whitespace-nowrap text-accent-strong hover:underline" to={s.to}>
+                See {s.where}
+              </Link>
+            </p>
           </Card>
         ))}
       </div>
@@ -189,9 +220,9 @@ export function AiLearnPage() {
         </Card>
       )}
 
-      <h2 className="mt-8 text-lg font-semibold">Part 4: tools and guardrails</h2>
+      <h2 className="mt-8 text-lg font-semibold">Part 4: the harness at work, tools and guardrails</h2>
       <p className="mt-2 max-w-3xl text-sm text-fg-muted">
-        A model cannot run anything. It can only ask for a tool by name, with arguments. This application decides
+        A model cannot run anything. It can only ask for a tool by name, with arguments. The harness decides
         whether to allow that and does the work, so the model is the first of several layers, and the least trusted. A
         request meets these steps in order, and the first one to refuse ends the call; the model is told why and can try
         something else.
@@ -222,7 +253,7 @@ export function AiLearnPage() {
         )}
         <p className="mt-2 text-sm text-fg-muted">
           Each tool&apos;s card on the{' '}
-          <Link className="text-accent-strong hover:underline" to="/ai/tools">Tools and guardrails</Link>{' '}
+          <Link className="text-accent-strong hover:underline" to="/ai/tools">Agent harness</Link>{' '}
           page says where it runs and what limits it, and "Try a call" walks a call you write through these steps
           without running anything.
         </p>

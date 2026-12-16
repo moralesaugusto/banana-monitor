@@ -10,7 +10,7 @@ class OmadaApiError(Exception):
     whose JSON shape doesn't match what this client expects. Omada's exact
     Local/Standard Controller API v2 shape varies by controller version and is
     not independently verified against live infrastructure here - see the
-    "known limitation" note in docs/integrations.md. The plugin treats any of
+    "known limitation" note in internal notes. The plugin treats any of
     these as a clean poll failure rather than letting an exception escape."""
 
 

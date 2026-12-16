@@ -24,7 +24,7 @@ from app.llm.tool_base import AgentToolError
 DEFAULT_CHUNK_CHARS = 500
 MAX_ENTRY_CONTENT_CHARS = 20_000
 """Caps add_entry's content before chunking - about 40 chunks' worth. Without a bound here, one
-paste could mean hundreds of embedding calls inside a single request (see docs/decisions.md)."""
+paste could mean hundreds of embedding calls inside a single request (see internal notes)."""
 DEFAULT_COLLECTIONS = ("LAN notes", "Security knowledge", "Sandbox")
 
 

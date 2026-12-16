@@ -59,6 +59,7 @@ from app.llm.tool_guide import RUNS_ON_LABELS, TOOL_GUIDES
 from app.llm.tool_pipeline import trace_call
 from app.llm.tool_test import test_all_custom_tools, test_custom_tool
 from app.llm.tool_usage import tool_usage
+from app.reports.run_result import run_results
 
 router = APIRouter(prefix="/ai-mode", tags=["ai-mode"])
 
@@ -217,11 +218,13 @@ async def _summaries(session: AppSession, runs: list[AiRun]) -> list[AiRunSummar
             agents.setdefault(run_id, set()).add(agent)
         if kind == "tool" and name:
             tools.setdefault(run_id, set()).add(name)
+    results = await run_results(session, runs)
     summaries = []
     for run in runs:
         item = AiRunSummary.model_validate(run)
         context = get_context(run.id)
         item.paused = context is not None and not context.running.is_set()
+        item.result, item.report_id = results.get(run.id, (None, None))
         item.step_count = steps.get(run.id, 0)
         item.services_recorded = recorded.get(run.id, 0)
         item.entry_agent = str(run.settings_snapshot.get("entry_agent") or "")
@@ -272,7 +275,7 @@ async def _start_run_locked(payload: AiRunStart, session: AppSession) -> AiRunSu
     if not discovery.ai_mode_enabled:
         raise HTTPException(
             status_code=409,
-            detail="AI Mode is disabled; enable it under AI Mode > Model and prompt",
+            detail="AI Mode is disabled; enable it under Settings > AI > General",
         )
     await reap_orphaned_runs(databases)
     if await running_run_id(databases) is not None:

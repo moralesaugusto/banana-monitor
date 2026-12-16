@@ -9,7 +9,7 @@ Steps 2 and 3 only apply when the agent's `credential_scope` is not "bound".
 
 The decrypted credential is returned to the caller as a local value; it is never logged, stored or put in
 a result. The safeguards (host scope, attempt cap, SSH host-key trust, apply_updates) are on by default and
-each is relaxed by its own AiModeSettings flag - see docs/decisions.md."""
+each is relaxed by its own AiModeSettings flag - see internal notes."""
 
 import asyncio
 import ipaddress
@@ -152,7 +152,7 @@ async def _check_scope(
 def _unlisted_message(ip: str) -> str:
     return (
         f"{ip} is not a known device or inside a configured network, so no stored credential is tried "
-        "on it (AI Mode > Settings > Credential safeguards)"
+        "on it (Settings > AI > Discovery > Credential safeguards)"
     )
 
 
@@ -413,7 +413,7 @@ async def resolve(
                 raise AgentToolError(
                     f"{failures} credentials were already rejected by {ip} in the last "
                     f"{int(MEMORY_SECONDS // 60)} minutes; stopped to avoid locking an account "
-                    "(AI Mode > Settings > Credential safeguards)"
+                    "(Settings > AI > Discovery > Credential safeguards)"
                 )
             tried += 1
             if key_line is not None:

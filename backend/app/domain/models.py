@@ -73,7 +73,7 @@ class Network(Base, TimestampMixin):
 
 class NetworkCredentialBinding(Base):
     """An ordered credential this network's discovery scan should try against
-    any host it finds with SSH open - see docs/decisions.md "Auto-login on
+    any host it finds with SSH open - see internal notes "Auto-login on
     discovery". `credential_id` is an opaque reference into credentials.db,
     the same convention `Integration.credential_id` already uses; nothing
     here can join to the secret payload itself."""
@@ -293,7 +293,7 @@ class AssistantConfig(Base, TimestampMixin):
     """How long one model call may take before the turn fails; raise it for a slow model."""
     full_access: Mapped[bool] = mapped_column(default=False)
     """Off (default): the assistant only sees the read tools (llm/tools.py's READ_TOOL_NAMES) - no
-    write tool is even offered to the model. On ("god mode"): every curated tool is offered, including
+    write tool is even offered to the model. On: every curated tool is offered, including
     the safe-write set. Either way, enforced server-side in dispatch_tool_call, not just by hiding the
     tool schema - a model that tries a write tool anyway while this is off gets a refusal, same
     guardrail-can't-be-prompted-around philosophy as AI Mode's own tool gates. Deletes and
@@ -377,7 +377,7 @@ class AiModeSettings(Base, TimestampMixin):
     usage_reset_at: Mapped[datetime.datetime | None] = mapped_column(UTCDateTime(), default=None)
     """When the token counters (LlmUsage) were last reset; None if never."""
     cost_budget_usd: Mapped[float | None] = mapped_column(default=None)
-    """None/0 means no budget. Alert-only (see docs/decisions.md): crossing it never blocks a run,
+    """None/0 means no budget. Alert-only (see internal notes): crossing it never blocks a run,
     it only pushes one Telegram notification (api.ai_cost, app.llm.usage.check_cost_budget)."""
     cost_budget_alert_sent: Mapped[bool] = mapped_column(default=False)
     """Set once the budget is crossed, so the notification fires only once per period - cleared by
@@ -498,10 +498,10 @@ class AiModeSettings(Base, TimestampMixin):
     memory_max_entries_override (AiAgent) replaces this for that agent when non-zero. Anchored
     to 2x AiModeSettings.max_targets (default 25 - how many devices one scheduled run sweeps),
     so memory survives roughly two full scheduled cycles before the oldest notes are pruned -
-    see docs/decisions.md."""
+    see internal notes."""
     memory_max_content_chars: Mapped[int] = mapped_column(default=200)
     """Default per-note truncation length (~50 tokens): a `remember` note is meant to be one
-    short fact, not a paragraph - see docs/ai-cost-and-models.md's "Agent memory" section for the
+    short fact, not a paragraph - see internal notes' "Agent memory" section for the
     reasoning (not yet a measured value, a judgement call sized to the tool's own intent). An
     agent's own memory_max_content_chars_override (AiAgent) replaces this for that agent when
     non-zero."""
@@ -512,10 +512,10 @@ class AiModeSettings(Base, TimestampMixin):
     proportion to memory_max_entries_per_agent's anchor to max_targets, so a larger retained
     history is matched by a proportionally larger (not fixed) share actually reaching the model
     - while staying under 2% of the 64k num_ctx this project runs production models at (see
-    docs/ai-cost-and-models.md) - still a judgement call, not yet a measured one. An agent's own
+    internal notes) - still a judgement call, not yet a measured one. An agent's own
     memory_max_inject_chars_override (AiAgent) replaces this when non-zero. The UI shows all
     three memory size settings as an approximate token count (~4 chars/token); this column itself
-    stays in characters - see docs/decisions.md."""
+    stays in characters - see internal notes."""
 
 
 class AiCustomTool(Base, TimestampMixin):
@@ -672,7 +672,7 @@ class AiAgent(Base, TimestampMixin):
     max_run_minutes: Mapped[float] = mapped_column(default=0.0)
     """This agent's own time budget within a run, measured from the run's start, same as 0 uses
     AiModeSettings.max_run_minutes. Lets a slow agent (e.g. sinverguenza) get a longer budget than the
-    rest of the team without raising the run-wide default - see docs/decisions.md."""
+    rest of the team without raising the run-wide default - see internal notes."""
     enabled_tools: Mapped[list[str]] = mapped_column(JSON, default=list)
     mcp_url_override: Mapped[str | None] = mapped_column(default=None)
     """Replaces every enabled_tools MCP custom tool's own mcp_url for this agent's calls only - lets an
@@ -729,7 +729,7 @@ class AiAgentMemory(Base, TimestampMixin):
     recreated under the same name. Capped per agent at write time (see
     AiModeSettings.memory_max_entries_per_agent / AiAgent.memory_max_entries_override,
     resolved by effective_memory_limits in llm/agent_tools.py) so the context injected
-    into every future call stays bounded - see docs/decisions.md."""
+    into every future call stays bounded - see internal notes."""
 
     __tablename__ = "ai_agent_memory"
 

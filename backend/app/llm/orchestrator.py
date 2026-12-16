@@ -254,7 +254,7 @@ AGENT_DEADLINE_SWEEP_SECONDS = 5.0
 async def _agent_deadline_sweep(ctx: RunContext) -> None:
     """Stops one agent at a time once its own max_run_minutes (or the AI Mode default, when unset)
     elapses, independently of the run-wide backstop (max_seconds) - the run itself keeps going for
-    whichever agents still have budget left. See docs/decisions.md."""
+    whichever agents still have budget left. See internal notes."""
     while True:
         await asyncio.sleep(AGENT_DEADLINE_SWEEP_SECONDS)
         await ctx.running.wait()

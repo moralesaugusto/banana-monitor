@@ -1,0 +1,141 @@
+Run #2. Scope: Office LAN.
+
+## Analysis
+
+**Fix web-legacy first.** It runs an Apache version with a known critical hole on an operating system that no
+longer gets updates, and something inside the network is guessing its root password.
+
+1. **Today:** take web-legacy's port 80 offline or update Apache, and find out what the machine behind the failed logins is.
+2. **Today:** bring the backup host back. Nothing has been backed up for 3 days.
+3. **This week:** free space on the NAS, and install the security updates on pve-01.
+
+home-assistant was not assessed, because no login is stored for it.
+
+Generated 2026-12-16T02:18:32+00:00 UTC.
+
+## Summary
+
+- Devices: 8 (6 up, 1 partial, 1 down, 0 unknown)
+- Services: 11 (9 up, 0 degraded, 2 down, 0 unknown)
+- Active alerts: 1
+
+## Networks
+
+| Name | CIDR | VLAN |
+|---|---|---|
+| Office LAN | 192.168.50.0/24 | - |
+
+## Devices
+
+| Name | IP | Type | OS | Updates | Network | Status | Services | Findings |
+|---|---|---|---|---|---|---|---|---|
+| backup | 192.168.50.50 | linux | - | - | Office LAN | down | 1 | high |
+| dns-01 | 192.168.50.12 | linux | Debian 13 | Up to date | Office LAN | up | 1 | no problems |
+| edge-router | 192.168.50.1 | network_equipment | - | - | Office LAN | up | 1 | low |
+| home-assistant | 192.168.50.40 | linux | - | - | Office LAN | up | 1 | none recorded |
+| media | 192.168.50.20 | linux | Ubuntu 24.04 | Up to date | Office LAN | up | 1 | no problems |
+| nas | 192.168.50.10 | linux | Debian 12 | - | Office LAN | up | 2 | medium |
+| pve-01 | 192.168.50.5 | proxmox_node | Proxmox VE 9.1 (Debian 13) | 14 updates pending, 3 of them security | Office LAN | up | 2 | medium |
+| web-legacy | 192.168.50.31 | linux | CentOS 7 (no longer supported) | - | Office LAN | degraded | 2 | critical |
+
+## Vulnerabilities and security
+
+| Severity | Host | Finding | Detail | Source | Observed |
+|---|---|---|---|---|---|
+| critical | web-legacy (192.168.50.31) | Apache 2.4.49 is open to path traversal (CVE-2021-41773) | The server reports version 2.4.49. Update to a current 2.4 release. | Health inspector | 2026-12-16 02:09 |
+| high | web-legacy (192.168.50.31) | 312 failed SSH logins for root in 24 hours | All from one internal address. No successful login followed. | Security investigator | 2026-12-16 02:09 |
+| low | edge-router (192.168.50.1) | Admin page offers TLS 1.0 | Turn off TLS 1.0 and 1.1. | Health inspector | 2026-12-16 02:09 |
+
+## Patch status
+
+| Severity | Host | Finding | Detail | Source | Observed |
+|---|---|---|---|---|---|
+| medium | pve-01 (192.168.50.5) | 14 updates pending, 3 of them security | A reboot is needed after the kernel update. | Health inspector | 2026-12-16 02:09 |
+| info | dns-01 (192.168.50.12) | Up to date | - | Health inspector | 2026-12-16 02:09 |
+| info | media (192.168.50.20) | Up to date | - | Health inspector | 2026-12-16 02:09 |
+
+## Performance and health
+
+| Severity | Host | Finding | Detail | Source | Observed |
+|---|---|---|---|---|---|
+| high | backup (192.168.50.50) | Backups stopped: the host is down | Last successful backup was 3 days ago. | Health inspector | 2026-12-16 02:09 |
+| medium | nas (192.168.50.10) | Volume 1 is 91% full | At the current growth it is full in about 3 weeks. | Health inspector | 2026-12-16 02:09 |
+
+## Services by host
+
+### backup (192.168.50.50)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| Backup server | https | 8007 | Proxmox Backup | down |
+
+### dns-01 (192.168.50.12)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| AdGuard Home | http | 3000 | AdGuard Home | up |
+
+### edge-router (192.168.50.1)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| Router admin | https | 443 | lighttpd 1.4 | up |
+
+### home-assistant (192.168.50.40)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| Home Assistant | http | 8123 | aiohttp | up |
+
+### media (192.168.50.20)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| Jellyfin | http | 8096 | Jellyfin 10.10 | up |
+
+### nas (192.168.50.10)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| File shares | tcp | 445 | Samba 4.21 | up |
+| NAS web | https | 5001 | nginx 1.26 | up |
+
+### pve-01 (192.168.50.5)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| pve-01 SSH | tcp | 22 | OpenSSH 10.0 | up |
+| Proxmox web | https | 8006 | Proxmox VE 9.1 | up |
+
+### web-legacy (192.168.50.31)
+
+| Service | Type | Port | Fingerprint | Status |
+|---|---|---|---|---|
+| web-legacy SSH | tcp | 22 | OpenSSH 7.4 | down |
+| Intranet | http | 80 | Apache 2.4.49 | up |
+
+
+## Active alerts
+
+| Rule | Entity | State | Since |
+|---|---|---|---|
+| Device down | device backup | firing | 2026-12-13T02:18:32+00:00 |
+
+## Needs attention
+
+- backup is down
+- web-legacy is degraded
+- backup: Backup server on port 8007 is down
+- web-legacy: web-legacy SSH on port 22 is down
+
+## Changes since last report
+
+No earlier report for this scope to compare with.
+
+## Coverage
+
+7 of 8 hosts have OS, patch or other data recorded by an agent.
+
+Not assessed (no agent recorded anything; this is not the same as clean):
+
+- home-assistant (192.168.50.40), up

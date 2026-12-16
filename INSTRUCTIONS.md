@@ -5,12 +5,11 @@ Quick path to a working local instance. This is the fast local-dev version; a pr
 ## Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (manages the backend's Python version and virtualenv — no separate Python install needed)
-- Node.js 20+ (build-time only; the built frontend is static files, Node isn't needed once it's built)
+- Node.js 20+, only when running from a git clone. The release download has the web pages built already.
 
 ## Just run it
 
 ```
-cp .env.example .env
 python3 banana.py
 ```
 
@@ -18,7 +17,7 @@ That's it. `banana.py` installs the frontend's dependencies and builds `frontend
 
 Open **https://localhost:8000** (a self-signed certificate is generated on first run; your browser will ask you to accept it once). Sign in as **admin** with password **admin**; you are asked to choose a new password straight away (any non-empty password is accepted).
 
-The defaults are fine for local use: the server binds `127.0.0.1`, data goes in `backend/data/`, and an encryption master key is generated automatically on first run (a warning is logged with its path; back that file up once it exists, and keep it out of backups of the data directory). `.env` holds only startup settings (`BANANA_*`); everything else (networks, integrations, credentials, Telegram, agents) is configured in the UI and stored in the databases.
+The defaults are fine for local use: the server binds `127.0.0.1`, data goes in `backend/data/`, and an encryption master key is generated automatically on first run (a warning is logged with its path; back that file up once it exists, and keep it out of backups of the data directory). `.env` is optional (copy `.env.example` to change something) and holds only startup settings (`BANANA_*`); everything else (networks, integrations, credentials, Telegram, agents) is configured in the UI and stored in the databases.
 
 **Ollama (optional, for the chat assistant and AI agents):** set `BANANA_OLLAMA_BASE_URL` and `BANANA_OLLAMA_MODEL` in `.env` before the first run if your Ollama is not on `localhost`. They only seed the initial settings; afterwards change them in the UI.
 

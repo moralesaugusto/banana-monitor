@@ -11,6 +11,7 @@ import {
   type StepFacet,
   type TraceFilters,
 } from '../../lib/traceFilters'
+import { RunResult } from './RunResult'
 import { StepFilterPanel } from './StepFilterPanel'
 import { stuckStreaks } from './traceAnalysis'
 
@@ -207,6 +208,11 @@ export function RunTrace({ run }: { run: AiRunDetail }) {
 
   return (
     <div className="flex flex-col gap-3">
+      {run.result && (
+        <Card className="p-3 text-sm font-medium">
+          <RunResult run={run} />
+        </Card>
+      )}
       <RunMetrics run={run} />
       <Card className="p-3 text-sm">
         <div className="text-xs text-fg-muted">Targets</div>

@@ -12,7 +12,6 @@ import {
   useAiModeTools,
   useAiStatus,
   useCustomTools,
-  useListModels,
   useTestAgentConnection,
   useVerifyAgent,
 } from '../../api/aiMode'
@@ -39,6 +38,7 @@ import {
   splitList,
   toInput,
 } from './agentFields'
+import { ModelPicker } from './ModelPicker'
 import { OpenRouterKeyPicker } from './OpenRouterKeyPicker'
 import { VerifyPanel } from './VerifyPanel'
 
@@ -97,7 +97,7 @@ function CredentialScopePanel({
       <p className="text-xs text-fg-muted">
         For host-inspection tools (ssh_readonly, winrm_readonly, proxmox_get, apply_updates). The agent gives a host and
         Banana picks a credential: the integration bound to that host first, then, if allowed here, other stored
-        credentials of the right kind. Safeguards for this are under AI Mode &gt; Settings &gt; Discovery.
+        credentials of the right kind. Safeguards for this are under Settings &gt; AI &gt; Discovery.
       </p>
       <fieldset className="flex flex-col gap-2">
         <legend className="sr-only">Credential scope</legend>
@@ -150,7 +150,6 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
   const { data: defaults } = useAiModeSettings()
   const { data: aiStatus } = useAiStatus()
   const { data: performance } = usePerformance()
-  const listModels = useListModels()
   const testConnection = useTestAgentConnection()
   const createCredential = useCreateCredential()
   const [apiKey, setApiKey] = useState('')
@@ -232,7 +231,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
       }
     }
     if ((input.provider || defaults?.llm_provider) === 'openrouter' && !input.credential_id && !defaults?.llm_credential_id) {
-      setError("Enter an OpenRouter API key for this agent, or set a default under AI Mode > Settings > General.")
+      setError("Enter an OpenRouter API key for this agent, or set a default under Settings > AI > General.")
       return
     }
     if (fallbackApiKey) {
@@ -470,43 +469,20 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {mode !== 'ollama_default' && (
-                <label>
-                  Model{' '}
-                  {mode === 'custom' ? `(empty uses the agents' default${defaults ? `: ${defaults.llm_model}` : ''})` : ''}
-                  <div className="flex gap-2">
-                    <input
-                      className={`${inputClasses} font-mono`}
-                      list="ollama-models"
-                      value={draft.model_override}
-                      onChange={(e) => set('model_override', e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className={`${buttonClasses} mt-1 shrink-0`}
-                      disabled={listModels.isPending}
-                      onClick={() =>
-                        listModels.mutate({
-                          base_url: draft.base_url,
-                          provider: draft.provider,
-                          credential_id: draft.credential_id,
-                          api_key: apiKey || undefined,
-                        })
-                      }
-                    >
-                      {listModels.isPending ? 'Loading…' : 'Load models'}
-                    </button>
-                  </div>
-                  <datalist id="ollama-models">
-                    {listModels.data?.models.map((m) => <option key={m} value={m} />)}
-                  </datalist>
-                  {listModels.isError && (
-                    <span className="text-xs text-red-600 dark:text-red-400">{listModels.error.message}</span>
-                  )}
-                  {listModels.data && (
-                    <span className="text-xs text-fg-muted">
-                      {listModels.data.models.length} model(s) on {listModels.data.base_url}
-                    </span>
-                  )}
+                <div>
+                  <ModelPicker
+                    label={`Model ${mode === 'custom' ? `(empty uses the agents' default${defaults ? `: ${defaults.llm_model}` : ''})` : ''}`}
+                    value={draft.model_override}
+                    onChange={(model) => set('model_override', model)}
+                    connection={{
+                      base_url: draft.base_url,
+                      provider: draft.provider,
+                      credential_id: draft.credential_id,
+                      api_key: apiKey || undefined,
+                    }}
+                    inputClasses={inputClasses}
+                    buttonClasses={buttonClasses}
+                  />
                   {performance && baseline.model_override && (() => {
                     // Keyed off the saved model (baseline), not the live keystroke-by-keystroke
                     // draft: looking up a half-typed model name flickered between "found" and "no
@@ -522,7 +498,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                       <p className="mt-1 text-xs text-fg-muted">No performance history yet for this model.</p>
                     )
                   })()}
-                </label>
+                </div>
               )}
               <div className={mode === 'ollama_default' ? '' : 'self-start'}>
                 <span className="block text-xs text-fg-muted">&nbsp;</span>

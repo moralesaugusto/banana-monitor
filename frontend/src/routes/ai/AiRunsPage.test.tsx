@@ -68,6 +68,17 @@ describe('AiRunsPage', () => {
   })
 })
 
+describe('AiRunsPage result', () => {
+  it('says how a run went in one sentence and links to its report', async () => {
+    queryClient.clear()
+    const run = { ...FAILED_RUN, result: 'Checked 12 devices, found 2 problems, stopped at the time limit.', report_id: 8 }
+    server.use(http.get('/api/ai-mode/runs', () => HttpResponse.json([run])))
+    renderPage()
+    expect(await screen.findByText(/Checked 12 devices, found 2 problems/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the report' })).toHaveAttribute('href', '/reports?report=8')
+  })
+})
+
 describe('AiRunsPage filters', () => {
   beforeEach(() => queryClient.clear())
   const runs: AiRunSummary[] = [

@@ -28,7 +28,7 @@ async def databases():
 @pytest.mark.asyncio
 async def test_record_device_observation_auto_provisions_device(databases) -> None:
     """A never-seen-before host is immediately turned into a real (unmanaged)
-    Device - see docs/decisions.md "Auto-populate discovered devices" -
+    Device - see internal notes "Auto-populate discovered devices" -
     instead of waiting as a pending candidate."""
     service = DiscoveryService(databases)
 

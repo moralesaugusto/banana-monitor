@@ -88,6 +88,8 @@ class DeviceListRead(DeviceRead):
     network_name: str | None = None
     service_count: int = 0
     services_up: int = 0
+    suggested_name: str | None = None
+    """Offered while the device is still listed under its IP address."""
 
 
 class DeviceDetail(DeviceRead):

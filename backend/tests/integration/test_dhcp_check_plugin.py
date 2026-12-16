@@ -17,7 +17,7 @@ class _FakeDhcpServerProtocol(asyncio.DatagramProtocol):
     transaction id and replies with a well-formed DHCPOFFER carrying the same
     xid, addressed back to whichever address/port sent the discover (an
     ephemeral client port in this plugin's design - see the "known
-    limitation" note in docs/integrations.md about why this differs from a
+    limitation" note in internal notes about why this differs from a
     strictly RFC-compliant server, which replies to UDP port 68)."""
 
     def __init__(self, *, respond: bool = True, garbage_reply: bool = False) -> None:

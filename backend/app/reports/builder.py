@@ -6,10 +6,11 @@ import datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.db.session import Databases
 from app.domain.enums import AlertState, HealthStatus
-from app.domain.models import AlertStateRow, Device, HostFinding, Network, Service, utcnow
+from app.domain.models import AiAgent, AlertStateRow, Device, HostFinding, Network, Service, utcnow
 
 
 def _fingerprint_text(fp: dict[str, Any] | None) -> str:
@@ -23,7 +24,7 @@ SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 MAX_FINDINGS_PER_DEVICE = 30
 
 
-def _findings_by_ip(rows: list[HostFinding]) -> dict[str, list[dict[str, Any]]]:
+def _findings_by_ip(rows: list[HostFinding], agent_labels: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
     """The newest record per (host, kind, title), worst severity first. A finding is not dropped when a
     later run does not repeat it: the report shows when it was last observed instead."""
     newest: dict[tuple[str, str, str], HostFinding] = {}
@@ -37,7 +38,7 @@ def _findings_by_ip(rows: list[HostFinding]) -> dict[str, list[dict[str, Any]]]:
                 "severity": row.severity,
                 "title": row.title,
                 "detail": row.detail,
-                "source": row.source,
+                "source": agent_labels.get(row.source, row.source),
                 "observed_at": row.observed_at.strftime("%Y-%m-%d %H:%M"),
                 "run_id": row.run_id,
             }
@@ -58,12 +59,16 @@ async def build_snapshot(databases: Databases) -> dict[str, Any]:
         firing = list(
             (
                 await session.execute(
-                    select(AlertStateRow).where(AlertStateRow.state != AlertState.OK)
+                    select(AlertStateRow)
+                    .where(AlertStateRow.state != AlertState.OK)
+                    .options(selectinload(AlertStateRow.rule))
                 )
             ).scalars()
         )
 
-        findings = _findings_by_ip(list((await session.execute(select(HostFinding))).scalars()))
+        agents = await session.execute(select(AiAgent.name, AiAgent.display_name))
+        labels = {name: label for name, label in agents.all() if label}
+        findings = _findings_by_ip(list(await session.scalars(select(HostFinding))), labels)
         by_device: dict[int | None, list[Service]] = {}
         for service in services:
             by_device.setdefault(service.device_id, []).append(service)

@@ -75,7 +75,7 @@ const primaryButtonClasses =
   'rounded-control bg-accent px-3 py-1.5 text-sm font-medium text-on-accent transition-colors hover:brightness-95 disabled:opacity-50'
 
 /** Ordered auto-login credentials for one network - tried in priority order
- * against any host its scan finds with SSH open. See docs/decisions.md
+ * against any host its scan finds with SSH open. See internal notes
  * "Auto-login on discovery" for why this tries every bound credential
  * rather than scoping one to a specific host. */
 function NetworkCredentialsPanel({ networkId }: { networkId: number }) {

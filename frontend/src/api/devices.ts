@@ -37,6 +37,14 @@ export function useCreateDevice() {
   })
 }
 
+export function useRenameDevice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) => api.patch<Device>(`/devices/${id}`, { display_name: name }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['devices'] }),
+  })
+}
+
 export function useDeleteDevice() {
   const queryClient = useQueryClient()
   return useMutation({

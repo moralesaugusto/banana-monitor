@@ -10,7 +10,7 @@ server-side before anything is returned.
 iteration's deltas are content-free (the model emits tool_calls, not visible
 text) so nothing streams during tool dispatch - only a turn's final,
 content-only answer is ever seen arriving live; the tool-calling loop itself
-is otherwise identical to the non-streaming path. See docs/assistant.md.
+is otherwise identical to the non-streaming path. See internal notes.
 """
 
 import json
@@ -157,7 +157,7 @@ class AssistantService:
         else:
             final_text = final_text or (
                 f"Reached the limit of {config.max_tool_iterations} model calls for this turn without a "
-                "final answer. Raise it under AI Mode > Settings > Chat assistant."
+                "final answer. Raise it under Settings > AI > Chat assistant."
             )
 
         session.add(AssistantMessage(role=AssistantMessageRole.USER, content=user_text, ts=utcnow()))
@@ -282,7 +282,7 @@ class AssistantService:
             else:
                 final_text = final_text or (
                     f"Reached the limit of {config.max_tool_iterations} model calls for this turn without a "
-                    "final answer. Raise it under AI Mode > Settings > Chat assistant."
+                    "final answer. Raise it under Settings > AI > Chat assistant."
                 )
         except LLMRequestError as exc:
             yield {"error": str(exc)}

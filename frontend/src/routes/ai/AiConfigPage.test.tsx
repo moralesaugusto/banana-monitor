@@ -305,6 +305,42 @@ describe('AiConfigPage', () => {
     await waitFor(() => expect(saved).toMatchObject({ model: 'm2', base_url: 'http://x/v1' }))
   })
 
+  it('offers every model the server has, whatever is already typed, until the address changes', async () => {
+    server.use(
+      http.post('/api/ai-mode/models', () => HttpResponse.json({ base_url: 'http://agents/v1', models: ['qwen', 'other'] })),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Load models' }))
+    await user.selectOptions(await screen.findByLabelText('Available models'), 'qwen')
+    expect(screen.getByLabelText('Model')).toHaveValue('qwen')
+
+    await user.type(screen.getByLabelText('Ollama host'), '/x')
+    expect(screen.queryByLabelText('Available models')).not.toBeInTheDocument()
+  })
+
+  it('fills the chat assistant in with the agents\' connection, and saves it', async () => {
+    let saved: unknown
+    server.use(
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ ...settings, llm_credential_id: 5 })),
+      http.put('/api/assistant/config', async ({ request }) => {
+        saved = await request.json()
+        return HttpResponse.json(saved as object)
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('tab', { name: 'Chat assistant' }))
+    await user.click(await screen.findByRole('button', { name: "Use the agents' model" }))
+    expect(screen.queryByRole('button', { name: "Use the agents' model" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(saved).toMatchObject({ provider: 'ollama', base_url: 'http://agents/v1', model: 'agent-m', credential_id: 5 }),
+    )
+  })
+
   it('defaults to read-only and saves full access once turned on', async () => {
     let saved: Record<string, unknown> | null = null
     server.use(
@@ -317,7 +353,7 @@ describe('AiConfigPage', () => {
     renderPage()
 
     await user.click(await screen.findByRole('tab', { name: 'Chat assistant' }))
-    const toggle = await screen.findByRole('checkbox', { name: 'Full access (god mode)' })
+    const toggle = await screen.findByRole('checkbox', { name: 'Full access' })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText('Off (default): read-only. Save to apply.')).toBeInTheDocument()
 

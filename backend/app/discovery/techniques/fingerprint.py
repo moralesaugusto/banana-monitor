@@ -6,11 +6,11 @@ This is only a hint: it's attached to a discovered service candidate's
 raw_attributes for a human to see during review (a future frontend pass),
 never a hard classification. A missing or wrong guess must never block a
 user from manually configuring the candidate as any service/integration type
-- see docs/discovery.md. It also drives which credential-wallet entries
+- see internal notes. It also drives which credential-wallet entries
 (backend/app/discovery/auto_login.py) get tried against a discovered host -
-see docs/credentials.md's "Credential wallet" section.
+see internal notes' "Credential wallet" section.
 
-DHCP is deliberately not fingerprinted here - see docs/discovery.md for why
+DHCP is deliberately not fingerprinted here - see internal notes for why
 it can't be attributed to an arbitrary discovered host from passive scanning.
 """
 

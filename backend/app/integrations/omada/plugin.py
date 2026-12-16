@@ -15,7 +15,7 @@ from app.integrations.omada.client import OmadaApiError, OmadaClient
 from app.integrations.tls import explain, normalize_pem
 
 # Device "status" values various Omada controller versions have used to mean
-# "connected/online". Best-effort - see docs/integrations.md's known
+# "connected/online". Best-effort - see internal notes' known
 # limitation note on this plugin's field names being unverified against live
 # infrastructure.
 _ONLINE_STATUS_MARKERS = {1, "1", "connected", "online"}
@@ -76,7 +76,7 @@ class OmadaPlugin:
     **Known limitation:** Omada's exact Local/Standard Controller API v2
     response shapes vary by controller firmware version and were not
     verified against live infrastructure while building this plugin - see
-    docs/integrations.md. Every response is validated defensively
+    internal notes. Every response is validated defensively
     (OmadaClient._unwrap/_extract_list) and any unexpected shape becomes a
     clean poll failure with a clear error_message rather than a raised
     exception or a wrong metric.

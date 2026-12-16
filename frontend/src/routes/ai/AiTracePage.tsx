@@ -10,7 +10,7 @@ export function AiTracePage() {
     <div>
       <PageHeader
         title={`Run #${id}`}
-        description="The complete trace: what the model was told, what it decided, which tools it ran and what came back."
+        description="The complete trace kept by the harness: what the model was told, what it decided, which tools it ran and what came back."
         actions={<Link className="text-sm text-accent-strong hover:underline" to="/ai/runs">All runs</Link>}
       />
       <div className="mt-6">

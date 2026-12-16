@@ -169,7 +169,7 @@ async def _check_model(session: AsyncSession, agent: AgentBase, checks: _Checks)
                 "key",
                 "fail",
                 "No OpenRouter API key configured",
-                "Set one on this agent (Model section) or as the agents' default (AI Mode > Settings > "
+                "Set one on this agent (Model section) or as the agents' default (Settings > AI > "
                 "General), then verify again.",
             )
             return

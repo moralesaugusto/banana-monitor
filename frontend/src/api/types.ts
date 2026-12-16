@@ -80,6 +80,7 @@ export interface DeviceListItem extends Device {
   network_name?: string | null
   service_count?: number
   services_up?: number
+  suggested_name?: string | null
 }
 
 export interface DeviceCreate {

@@ -8,7 +8,7 @@ from app.discovery.service import DiscoveryService
 @pytest.mark.asyncio
 async def test_device_candidate_auto_provisions_device(client: AsyncClient) -> None:
     """Device candidates no longer wait in the review queue - see
-    docs/decisions.md "Auto-populate discovered devices"."""
+    internal notes "Auto-populate discovered devices"."""
     discovery_service = DiscoveryService(get_databases())
     await discovery_service.record_device_observation(
         network_id=None, ip="192.168.1.20", mac="aa:bb:cc:00:11:22", hostname="host2",

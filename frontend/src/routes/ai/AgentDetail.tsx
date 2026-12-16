@@ -59,7 +59,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-/** Notes this agent saved about itself with `remember` (docs/ai-agents.md), viewable and prunable here. */
+/** Notes this agent saved about itself with `remember` (internal notes), viewable and prunable here. */
 function MemoryCard({ agent }: { agent: Agent }) {
   const { list, removeOne, clearAll } = useAgentMemory(agent.id)
   const entries = list.data ?? []

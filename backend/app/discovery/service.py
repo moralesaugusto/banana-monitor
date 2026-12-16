@@ -61,7 +61,7 @@ class DiscoveryService:
         hostname_source: str | None = None,
     ) -> int:
         """Records the observation and, for a never-seen-before host, immediately
-        provisions a real (unmanaged) Device from it - see docs/decisions.md
+        provisions a real (unmanaged) Device from it - see internal notes
         "Auto-populate discovered devices". Re-observations of an
         already-provisioned host just refresh last_seen_at/attributes; nothing
         here creates a second Device for the same fingerprint. Returns the
@@ -182,7 +182,7 @@ class DiscoveryService:
     ) -> int:
         """Like `_record`, but for devices: a brand-new fingerprint is immediately
         provisioned as a real (unmanaged) Device rather than left `pending` -
-        see docs/decisions.md. An already-known fingerprint just refreshes the
+        see internal notes. An already-known fingerprint just refreshes the
         observation and the linked Device's `last_seen_at`."""
         async with named_lock("device-observation"), self._databases.app_session_factory() as session:
             result = await session.execute(
@@ -549,7 +549,7 @@ def _default_config(service_type: str, ip: str, port: int) -> dict[str, Any]:
 class DiscoveredServiceStore:
     """Writes scan/AI findings straight into the Services table as unmanaged
     rows (the supervisor only polls managed=True), the same way discovered
-    devices are auto-populated - see docs/decisions.md."""
+    devices are auto-populated - see internal notes."""
 
     def __init__(self, databases: Databases) -> None:
         self._databases = databases

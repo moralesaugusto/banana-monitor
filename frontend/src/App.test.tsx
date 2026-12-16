@@ -16,7 +16,7 @@ describe('App', () => {
     render(<App />)
 
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Devices' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Network' })).toBeInTheDocument()
     expect(await screen.findByText('Platform healthy')).toBeInTheDocument()
   })
 
@@ -30,7 +30,8 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Overview' })
 
-    await user.click(screen.getByRole('link', { name: 'Credentials & Keys' }))
+    await user.click(screen.getByRole('link', { name: 'Settings' }))
+    await user.click(await screen.findByRole('link', { name: 'Credentials & Keys' }))
     expect(await screen.findByRole('heading', { name: 'Credentials & Keys' })).toBeInTheDocument()
     expect(await screen.findByText('No integrations configured yet.')).toBeInTheDocument()
 

@@ -15,7 +15,7 @@ export function agentNameError(name: string): string | null {
 }
 
 export const CHARS_PER_TOKEN_ESTIMATE = 4
-/** Rough, model-agnostic heuristic (no tokenizer dependency - see docs/decisions.md): memory size
+/** Rough, model-agnostic heuristic (no tokenizer dependency - see internal notes): memory size
  * settings are enforced in characters internally but shown/edited in the UI as an approximate
  * token count, since that's the unit a context-window budget is actually specified in. */
 export const charsToApproxTokens = (chars: number) => Math.round(chars / CHARS_PER_TOKEN_ESTIMATE)

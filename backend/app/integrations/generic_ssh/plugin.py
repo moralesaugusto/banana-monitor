@@ -68,7 +68,7 @@ class SshCredential(BaseModel):
 
 def ssh_auth_kwargs(credential: dict[str, Any]) -> dict[str, Any]:
     """asyncssh.connect auth kwargs for a credential dict: a private key if present, otherwise a
-    password - both are supported credential shapes for this plugin (see docs/credentials.md). Raises
+    password - both are supported credential shapes for this plugin (see internal notes). Raises
     asyncssh.KeyImportError for a bad key, or KeyError if neither a private_key nor a password is set."""
     if credential.get("private_key"):
         key = asyncssh.import_private_key(

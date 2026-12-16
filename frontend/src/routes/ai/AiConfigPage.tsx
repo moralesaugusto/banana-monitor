@@ -5,7 +5,6 @@ import {
   type AiModeSettings,
   useAiModeSettings,
   useClearAllAgentMemory,
-  useListModels,
   useTestAgentConnection,
   useUpdateAiModeSettings,
 } from '../../api/aiMode'
@@ -31,6 +30,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { SaveBar } from '../../components/SaveBar'
 import { approxTokensToChars, charsToApproxTokens, firstSentence, primaryClasses } from './agentFields'
 import { CostPanel } from './CostPanel'
+import { ModelPicker } from './ModelPicker'
 import { isStandaloneApiKey, OpenRouterKeyPicker } from './OpenRouterKeyPicker'
 import { PerformancePanel } from './PerformancePanel'
 import { VerifyPanel } from './VerifyPanel'
@@ -80,7 +80,7 @@ function Tabs({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void 
   )
 }
 
-/** Moved here from the System > Settings page: an agent-specific control belongs with the rest
+/** Moved here from the Settings > General page: an agent-specific control belongs with the rest
  * of an agent's settings, not on the general system page. */
 function InternetKillSwitchCard() {
   const { data } = useInternetAccess()
@@ -138,7 +138,6 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
   const [apiKey, setApiKey] = useState('')
   const [credentialId, setCredentialId] = useState(initial.llm_credential_id)
   const [keyError, setKeyError] = useState<string | null>(null)
-  const listModels = useListModels()
   const testConnection = useTestAgentConnection()
   const createCredential = useCreateCredential()
   const clearAllMemory = useClearAllAgentMemory()
@@ -265,18 +264,19 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
               onChange={(e) => setLlmField('llm_base_url', e.target.value)}
             />
           </label>
-          <label className="flex flex-col gap-1">
-            Model
-            <input
-              className={`${inputClasses} font-mono`}
-              list="agent-default-models"
-              value={llm.llm_model}
-              onChange={(e) => setLlmField('llm_model', e.target.value)}
-            />
-            <datalist id="agent-default-models">
-              {listModels.data?.models.map((m) => <option key={m} value={m} />)}
-            </datalist>
-          </label>
+          <ModelPicker
+            label="Model"
+            value={llm.llm_model}
+            onChange={(model) => setLlmField('llm_model', model)}
+            connection={{
+              base_url: llm.llm_base_url,
+              provider: llm.llm_provider,
+              credential_id: credentialId,
+              api_key: apiKey || undefined,
+            }}
+            inputClasses={inputClasses}
+            buttonClasses={secondaryButton}
+          />
           <label className="flex flex-col gap-1">
             Model call timeout (seconds)
             <input
@@ -343,21 +343,6 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={listModels.isPending}
-            className={secondaryButton}
-            onClick={() => 
-              listModels.mutate({
-                base_url: llm.llm_base_url,
-                provider: llm.llm_provider,
-                credential_id: credentialId,
-                api_key: apiKey || undefined,
-              })
-            }
-          >
-            Load models
-          </button>
-          <button
-            type="button"
             disabled={testConnection.isPending}
             className={secondaryButton}
             onClick={() =>
@@ -374,12 +359,6 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
             Test connection
           </button>
         </div>
-        {listModels.isError && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{listModels.error.message}</p>}
-        {listModels.data && (
-          <p className="mt-2 text-xs text-fg-muted">
-            {listModels.data.models.length} model(s) on {listModels.data.base_url}
-          </p>
-        )}
       </Card>
 
       <Card className="p-4">
@@ -702,6 +681,7 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
   const updateConfig = useUpdateAssistantConfig()
   const createCredential = useCreateCredential()
   const testConnection = useTestAssistantConnection()
+  const { data: agents } = useAiModeSettings()
 
   const [provider, setProvider] = useState<AssistantProvider>(initial.provider)
   const [baseUrl, setBaseUrl] = useState(initial.base_url)
@@ -726,6 +706,22 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
     setApiKey('')
     setCredentialId(next === initial.provider ? (initial.credential_id ?? null) : null)
     setProvider(next)
+  }
+
+  const agentsDiffer =
+    agents !== undefined &&
+    (agents.llm_provider !== provider ||
+      agents.llm_base_url !== baseUrl ||
+      agents.llm_model !== model ||
+      agents.llm_credential_id !== credentialId)
+  function copyAgentsConnection() {
+    if (!agents) return
+    setProvider(agents.llm_provider)
+    setBaseUrl(agents.llm_base_url)
+    setModel(agents.llm_model)
+    setCredentialId(agents.llm_credential_id)
+    setTimeoutSeconds(agents.llm_call_timeout_seconds)
+    setApiKey('')
   }
 
   async function handleSave() {
@@ -766,7 +762,7 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
         <p className="mt-1 text-xs text-fg-muted">
           By default it is read-only: it can read current platform state, but no write tool is even
           offered to the model, and one is refused server-side if it tries anyway. Turning on{' '}
-          <span className="font-medium text-fg">full access (god mode)</span> below additionally allows
+          <span className="font-medium text-fg">full access</span> below additionally allows
           its curated safe write actions, listed below. Either way, it can never change any system or
           platform setting - not this page, AI Mode settings, agents, integrations, credentials, or
           networks - and has no delete tools; that boundary is not configurable.
@@ -777,7 +773,7 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
             checked={fullAccess}
             onChange={(e) => setFullAccess(e.target.checked)}
           />
-          Full access (god mode)
+          Full access
         </label>
         <p className="mt-1 text-xs text-fg-muted">
           {fullAccess
@@ -794,6 +790,16 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
           error={error}
           form="ai-config-assistant-form"
         />
+        {agentsDiffer && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" className={secondaryButton} onClick={copyAgentsConnection}>
+              Use the agents' model
+            </button>
+            <span className="text-xs text-fg-muted">
+              Fills in {agents.llm_model} on {agents.llm_base_url}. Save to apply.
+            </span>
+          </div>
+        )}
         <div className="mt-3 flex flex-col gap-3 text-sm">
           <label className="flex flex-col gap-1">
             Provider
@@ -810,10 +816,14 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
             Base URL
             <input className={inputClasses} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
           </label>
-          <label className="flex flex-col gap-1">
-            Model
-            <input className={inputClasses} value={model} onChange={(e) => setModel(e.target.value)} />
-          </label>
+          <ModelPicker
+            label="Model"
+            value={model}
+            onChange={setModel}
+            connection={{ base_url: baseUrl, provider, credential_id: credentialId, api_key: apiKey || undefined }}
+            inputClasses={inputClasses}
+            buttonClasses={secondaryButton}
+          />
           <label className="flex flex-col gap-1">
             Model calls per chat turn
             <input
@@ -1076,8 +1086,8 @@ export function AiConfigPage() {
   return (
     <div>
       <PageHeader
-        title="Settings"
-        description="The global AI Mode on/off switch, the agents' default LLM, where the Master Discoverer may look for new hosts, and the chat assistant's own connection. Each agent's own model, prompt and tools are edited on its own page under Agents."
+        title="AI settings"
+        description="Harness settings shared by all agents: the AI Mode on/off switch, the agents' default LLM, where the Master Discoverer may look for new hosts, and the chat assistant's own connection. Each agent's own model, prompt and tools are edited on its own page under Agents."
       />
       <Tabs active={tab} onChange={(t) => setParams(t === 'general' ? {} : { tab: t })} />
       {settings && tab === 'general' && <GeneralTab key={JSON.stringify(settings)} initial={settings} update={update} />}

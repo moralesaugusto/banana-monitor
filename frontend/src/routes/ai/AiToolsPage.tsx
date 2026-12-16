@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type ToolAvailability, useAiModeTools, useToolAvailability, useToolUsage } from '../../api/aiMode'
 import { Card } from '../../components/Card'
 import { CustomGuardrailsEditor, CustomToolsEditor } from './CustomToolsEditor'
@@ -99,8 +99,17 @@ export function AiToolsPage() {
   return (
     <div>
       <PageHeader
-        title="Tools and guardrails"
-        description="A language model cannot run anything by itself. It can only ask for one of these tools; this application decides whether to allow it, runs it, and hands the result back."
+        title="Agent harness"
+        description={
+          <>
+            The harness is everything around the model that turns it into an agent and keeps it under control. A model cannot
+            run anything by itself: it asks for one of these tools, and the harness checks the request against the
+            guardrails, runs it, and hands the result back.{' '}
+            <Link to="/ai/learn" className="text-fg underline underline-offset-2 hover:text-fg-muted">
+              How it works
+            </Link>
+          </>
+        }
       />
       <Tabs active={tab} onChange={(t) => setParams(t === 'tools' ? {} : { tab: t })} />
       {data && tab === 'tools' && (

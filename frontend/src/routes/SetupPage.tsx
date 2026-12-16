@@ -625,7 +625,8 @@ function StartStep() {
           {settings.enabled && <span className="text-fg-muted">using {settings.llm_model}</span>}
           <span className="block max-w-2xl text-fg-muted">
             A team of agents that work in turn: they find devices, identify services, check health and security, and write
-            a report. Installing updates on a host always waits for your approval. Tajonaso, the offensive security agent,
+            a report. Banana is their harness: it decides which tools they may use, limits each run and records every step.
+            Installing updates on a host always waits for your approval. Tajonaso, the offensive security agent,
             is not part of this.
           </span>
         </span>

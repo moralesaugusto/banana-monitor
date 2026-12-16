@@ -79,7 +79,7 @@ class NetworkCredentialBindingRead(BaseModel):
 
 class AddressCell(BaseModel):
     """One IP in a network's address space, for the network-map grid - see
-    docs/decisions.md's address-count cap rationale."""
+    internal notes' address-count cap rationale."""
 
     ip: str
     status: HealthStatus | None = None

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useCreateDevice, useDeleteDevice, useDevices, useRescanDevice } from '../api/devices'
+import { useCreateDevice, useDeleteDevice, useDevices, useRenameDevice, useRescanDevice } from '../api/devices'
 import { useNetworks } from '../api/networks'
 import { DEVICE_TYPES, type DeviceListItem, type DeviceType, type HealthStatus } from '../api/types'
 import { Card } from '../components/Card'
@@ -78,6 +78,74 @@ function SortTh({
         {active && <span aria-hidden>{sort.desc ? '▼' : '▲'}</span>}
       </button>
     </th>
+  )
+}
+
+/** The device's name with a Rename button, and a one-click suggestion while it is still listed by its IP. */
+function NameCell({ device }: { device: DeviceListItem }) {
+  const rename = useRenameDevice()
+  const [draft, setDraft] = useState<string | null>(null)
+  const save = (name: string) => rename.mutate({ id: device.id, name }, { onSuccess: () => setDraft(null) })
+  const linkClasses = 'text-xs font-normal text-accent-strong hover:underline disabled:opacity-50'
+
+  return (
+    <td className="whitespace-nowrap px-3 py-2.5 font-medium">
+      {draft === null ? (
+        <>
+          <Link to={`/devices/${device.id}`} className="hover:underline">
+            {device.display_name}
+          </Link>
+          {!device.managed && <span className="ml-2 text-xs text-fg-subtle">discovered</span>}
+          <button
+            type="button"
+            className={`ml-2 ${linkClasses}`}
+            aria-label={`Rename ${device.display_name}`}
+            onClick={() => setDraft(device.suggested_name ?? device.display_name)}
+          >
+            Rename
+          </button>
+          {device.suggested_name && (
+            <div className="text-xs font-normal text-fg-muted">
+              Looks like {device.suggested_name}{' '}
+              <button
+                type="button"
+                className={linkClasses}
+                aria-label={`Use this name for ${device.display_name}`}
+                disabled={rename.isPending}
+                onClick={() => save(device.suggested_name!)}
+              >
+                Use this name
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            save(draft.trim())
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={`New name for ${device.display_name}`}
+            className={`${inputClasses} mt-0 w-48`}
+            maxLength={200}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setDraft(null)}
+          />
+          <button type="submit" className={linkClasses} disabled={!draft.trim() || rename.isPending}>
+            Save
+          </button>
+          <button type="button" className={linkClasses} onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {rename.error && <p className="text-xs font-normal text-red-600">{rename.error.message}</p>}
+    </td>
   )
 }
 
@@ -362,12 +430,7 @@ export function DevicesPage() {
                       onChange={() => toggle(device.id)}
                     />
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 font-medium">
-                    <Link to={`/devices/${device.id}`} className="hover:underline">
-                      {device.display_name}
-                    </Link>
-                    {!device.managed && <span className="ml-2 text-xs text-fg-subtle">discovered</span>}
-                  </td>
+                  <NameCell device={device} />
                   <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{device.role ?? device.device_type}</td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono text-fg-muted">{device.primary_ip ?? '—'}</td>
                   <td className="hidden whitespace-nowrap px-3 py-2.5 text-fg-muted 2xl:table-cell">{device.network_name ?? '—'}</td>

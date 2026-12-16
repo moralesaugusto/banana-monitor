@@ -10,7 +10,16 @@ export interface StatusCounts {
   unknown: number
 }
 
+export interface Attention {
+  services_to_review: number
+  approvals: number
+  failed_run_id: number | null
+  alerts_missing: boolean
+}
+
 export interface OverviewSummary {
+  /** Missing while a newly built page is served by a backend that was not restarted yet. */
+  attention?: Attention
   devices: StatusCounts
   services: StatusCounts
   integrations_ok: number

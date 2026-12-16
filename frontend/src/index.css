@@ -128,12 +128,17 @@ body {
   font-size: 1rem;
 }
 .report-body p,
-.report-body ul {
+.report-body ul,
+.report-body ol {
   margin: 0.5rem 0;
 }
-.report-body ul {
+.report-body ul,
+.report-body ol {
   list-style: disc;
   padding-left: 1.25rem;
+}
+.report-body ol {
+  list-style: decimal;
 }
 .report-body table {
   border-collapse: collapse;

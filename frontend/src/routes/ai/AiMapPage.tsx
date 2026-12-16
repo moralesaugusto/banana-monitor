@@ -124,7 +124,7 @@ export function AiMapPage() {
   return (
     <div>
       <PageHeader
-        title="Map"
+        title="Agent map"
         description="Agents sit on the outer ring; topics sit in the middle. A solid arrow from an agent to a topic is a publish, a solid arrow from a topic to an agent is a delivery - the arrowhead shows which way the message moved. The numbers on each arrow (#1, #4, #9, ...) are those messages' step order within this run, not a count, so you can trace the sequence across the diagram. Faint dashed arrows with no number are subscriptions that have not carried traffic yet: that is how a wildcard pattern decides who receives what."
       />
       <div className="mt-4">

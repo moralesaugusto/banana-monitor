@@ -421,7 +421,7 @@ async def dispatch_tool_call(
     if name in WRITE_TOOL_NAMES and not full_access:
         raise ToolExecutionError(
             f"{name!r} is a write action and the assistant is in read-only mode. Turn on full access "
-            "(AI Mode > Settings > Chat assistant) to allow it."
+            "(Settings > AI > Chat assistant) to allow it."
         )
     return await handler(databases, arguments)
 

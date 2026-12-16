@@ -81,6 +81,7 @@ from app.llm.orchestrator import (
 from app.llm.orchestrator import Decision as HumanDecision
 from app.llm.provider import effective_endpoint, effective_fallback_endpoint, load_api_key
 from app.llm.schedule import loop_anchor, next_run_at
+from app.reports.run_result import run_results
 
 router = APIRouter(prefix="/ai-mode", tags=["ai-agents"])
 
@@ -284,7 +285,7 @@ async def clear_agent_memory(agent_id: int, session: AppSession) -> None:
 @router.delete("/memory", status_code=204)
 async def clear_all_agent_memory(session: AppSession) -> None:
     """Clears every saved note for every agent at once - "clean all memory", not scoped to one
-    agent. Lives next to the global memory-limit settings (AI Mode > Settings > General)."""
+    agent. Lives next to the global memory-limit settings (Settings > AI > General)."""
     await session.execute(delete(AiAgentMemory))
     await session.commit()
 
@@ -450,10 +451,14 @@ async def get_status(session: AppSession) -> AiStatus:
                 queued=queued.get(agent.name, 0),
             )
         )
+    last_run = None
+    if last is not None:
+        last_run = AiRunSummary.model_validate(last)
+        last_run.result, last_run.report_id = (await run_results(session, [last])).get(last.id, (None, None))
     return AiStatus(
         ai_enabled=ai_enabled,
         run=run,
-        last_run=AiRunSummary.model_validate(last) if last is not None else None,
+        last_run=last_run,
         agents=states,
         schedule=schedule,
     )

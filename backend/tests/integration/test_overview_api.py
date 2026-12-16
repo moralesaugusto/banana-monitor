@@ -4,8 +4,8 @@ from httpx import AsyncClient
 from app.alerting.engine import AlertEngine
 from app.alerting.notifier import LogNotifier
 from app.db.session import get_databases
-from app.domain.enums import EntityType, HealthStatus
-from app.domain.models import Device
+from app.domain.enums import CandidateType, EntityType, HealthStatus
+from app.domain.models import AiMessage, AiRun, Device, DiscoveredCandidate
 
 
 @pytest.mark.asyncio
@@ -67,3 +67,41 @@ async def test_health_trend_has_24_hourly_buckets_with_the_share_of_successful_c
     assert buckets[-1]["devices"] == 0.75 and buckets[-1]["services"] is None
     assert all(b["devices"] is None for b in buckets[:-1])
     assert all(b["services"] is None for b in buckets)
+
+
+@pytest.mark.asyncio
+async def test_overview_lists_what_waits_for_a_human(client: AsyncClient) -> None:
+    for rule in (await client.get("/api/alerts/rules")).json():
+        await client.delete(f"/api/alerts/rules/{rule['id']}")
+    quiet = (await client.get("/api/overview")).json()["attention"]
+    assert quiet == {"services_to_review": 0, "approvals": 0, "failed_run_id": None, "alerts_missing": True}
+
+    async with get_databases().app_session_factory() as session:
+        failed = AiRun(status="error", settings_snapshot={})
+        session.add_all(
+            [
+                failed,
+                DiscoveredCandidate(
+                    candidate_type=CandidateType.SERVICE,
+                    discovered_via="tcp_probe",
+                    raw_attributes={"ip": "10.0.0.5", "port": 80},
+                    fingerprint="service:10.0.0.5:80",
+                ),
+            ]
+        )
+        await session.flush()
+        session.add(AiMessage(run_id=failed.id, topic="t", sender="a", correlation_id="c", status="held"))
+        await session.commit()
+        failed_id = failed.id
+    await client.post(
+        "/api/alerts/rules", json={"name": "down", "condition_type": "device_down", "parameters": {}}
+    )
+    busy = (await client.get("/api/overview")).json()["attention"]
+    assert busy == {
+        "services_to_review": 1, "approvals": 1, "failed_run_id": failed_id, "alerts_missing": False,
+    }  # fmt: skip
+
+    async with get_databases().app_session_factory() as session:
+        session.add(AiRun(status="done", settings_snapshot={}))
+        await session.commit()
+    assert (await client.get("/api/overview")).json()["attention"]["failed_run_id"] is None

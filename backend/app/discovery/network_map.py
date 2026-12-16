@@ -1,5 +1,5 @@
 """Builds the per-address view backing the Networks page's map - see
-docs/decisions.md's "Network map address cap" entry. Reuses the same CIDR
+internal notes' "Network map address cap" entry. Reuses the same CIDR
 expansion and host-count cap as `network_scanner.py`'s live scan (a /22 at
 most), since the same "don't render thousands of DOM nodes" argument applies
 to the frontend's SVG grid; above the cap this returns status counts instead

@@ -220,7 +220,7 @@ export function NetworkGraphPage() {
   return (
     <div>
       <PageHeader
-        title="Network Map"
+        title="Network map"
         description="What is connected to what: networks contain devices, devices run services, integrations monitor them. Click a node to inspect it, double-click a device to fold its services, drag to pin, scroll to zoom."
       />
 

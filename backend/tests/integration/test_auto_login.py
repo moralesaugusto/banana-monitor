@@ -301,7 +301,7 @@ async def test_without_the_approval_setting_the_first_key_is_pinned_and_a_differ
 async def test_ssh_wallet_credential_is_tried_after_network_bindings_are_exhausted(
     client: AsyncClient,
 ) -> None:
-    """A credential saved with no host (the wallet - see docs/credentials.md) is tried on an SSH-open
+    """A credential saved with no host (the wallet - see internal notes) is tried on an SSH-open
     host too, after any credential bound to that host's network has been tried and failed."""
     client_key = asyncssh.generate_private_key("ssh-ed25519")
     accepted_public_key = client_key.export_public_key("openssh").decode().strip()

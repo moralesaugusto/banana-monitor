@@ -17,7 +17,7 @@ export function isStandaloneApiKey(credential: Credential): boolean {
  * Replaces a plain "paste your API key" input with a choice: reuse an `api_token` credential
  * already saved from somewhere else in the app, or paste a new one. Without this, every form that
  * needs an API key could only mint a brand new credential - there was no way to point at one
- * you'd already stored, and no visible list of what's actually on file (see docs/decisions.md for
+ * you'd already stored, and no visible list of what's actually on file (see internal notes for
  * the incident this fixes). `matchLabel`, when given, narrows the dropdown to credentials whose label contains
  * that text (case-insensitive) instead - the knowledge base's embedding-host credential passes "".
  */

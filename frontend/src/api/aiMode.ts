@@ -90,6 +90,9 @@ export interface AiRunSummary {
   error: string | null
   step_count: number
   services_recorded: number
+  /** One sentence on how the run ended; null while it is running. */
+  result?: string | null
+  report_id?: number | null
   paused?: boolean
   started_by?: 'manual' | 'schedule'
   stop_reason?: 'manual' | 'time_limit' | null
@@ -405,7 +408,7 @@ export interface MemoryEntry {
   created_at: string
 }
 
-/** An agent's saved `remember` notes: viewable and prunable by a human, see docs/ai-agents.md. */
+/** An agent's saved `remember` notes: viewable and prunable by a human, see internal notes. */
 export function useAgentMemory(agentId: number | undefined) {
   const queryClient = useQueryClient()
   const path = `/ai-mode/agents/${agentId}/memory`

@@ -133,7 +133,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
             type="button"
             className={`${buttonClasses} border-emerald-500/50 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400`}
             disabled={!agent.enabled || !aiEnabled || control.start.isPending}
-            title={aiEnabled ? 'Run this agent on its own' : 'AI Mode is switched off (Settings).'}
+            title={aiEnabled ? 'Run this agent on its own' : 'AI Mode is switched off (Settings > AI).'}
             onClick={(e) => {
               e.stopPropagation()
               control.start.mutate({ agentId: agent.id })

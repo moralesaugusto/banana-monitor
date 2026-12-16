@@ -7,7 +7,7 @@ import { PageHeader } from '../components/PageHeader'
  * down=bad/red, degraded=warn/amber, unknown=neutral - plus two map-only
  * states: a free address (nothing recorded there) and an unmanaged device
  * (auto-populated by discovery but not yet promoted - see
- * docs/decisions.md "Auto-populate discovered devices"). */
+ * internal notes "Auto-populate discovered devices"). */
 const CELL_COLOR: Record<string, string> = {
   free: 'fill-fg-subtle/15',
   unmanaged: 'fill-sky-400/70 dark:fill-sky-500/60',
@@ -122,9 +122,8 @@ export function NetworkMapPage() {
         title={network ? `${network.name} map` : 'Network map'}
         description={
           <>
-            One cell per address in this network's CIDR, colored by status. Above {' '}
-            <span className="font-mono">1024</span> addresses this falls back to counts only - see{' '}
-            <code className="font-mono">docs/decisions.md</code>.{' '}
+            One cell per address in this network's CIDR, colored by status. A network with more
+            than 1024 addresses shows counts only.{' '}
             <Link to="/networks" className="text-accent-strong hover:underline">
               Back to Networks
             </Link>

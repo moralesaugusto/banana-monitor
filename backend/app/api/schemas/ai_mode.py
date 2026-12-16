@@ -183,6 +183,9 @@ class AiRunSummary(BaseModel):
     error: str | None
     step_count: int = 0
     services_recorded: int = 0
+    result: str | None = None
+    """One sentence on how the run ended; None while it is running."""
+    report_id: int | None = None
 
 
 class AiRunStepRead(BaseModel):

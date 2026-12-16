@@ -263,7 +263,7 @@ async def test_the_hosts_own_name_is_reported_and_wins_over_a_dns_name(
 @pytest.mark.asyncio
 async def test_wallet_entry_has_no_host_and_lists_no_targets() -> None:
     """A credential-wallet entry (no host, no device_id) is a valid config but has nothing to poll
-    until discovery finds it a host - see docs/credentials.md's "Credential wallet" section."""
+    until discovery finds it a host - see internal notes' "Credential wallet" section."""
     plugin = GenericSshPlugin()
     credential = {"username": "banana", "private_key": "irrelevant"}
 
@@ -315,7 +315,7 @@ async def test_validate_config_makes_a_real_connection_when_host_is_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """validate_config() now gives fail-fast feedback instead of silently creating a broken integration -
-    see docs/decisions.md."""
+    see internal notes."""
     plugin = GenericSshPlugin()
     credential = {"username": "banana", "private_key": "irrelevant"}
     config = {"device_id": 1, "host": "10.77.0.50", "port": 22}

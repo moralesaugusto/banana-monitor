@@ -129,4 +129,33 @@ describe('DevicesPage', () => {
     const downRow = screen.getByRole('link', { name: 'just-down-host' }).closest('tr')!
     expect(within(downRow).queryByText('Inactive')).not.toBeInTheDocument()
   })
+
+  it('names a device from the suggestion or by hand, right in the list', async () => {
+    const device: DeviceListItem = {
+      id: 5, site_id: 1, hostname: null, display_name: '192.168.1.9', primary_ip: '192.168.1.9', device_type: 'other',
+      status: 'up', managed: true, tags: [], notes: null, first_seen_at: '', last_seen_at: null, network_id: null,
+      inactive: false, suggested_name: 'Omada',
+    }
+    server.use(
+      http.get('/api/networks', () => HttpResponse.json([])),
+      http.get('/api/devices', () => HttpResponse.json([device])),
+      http.patch('/api/devices/5', async ({ request }) => {
+        device.display_name = ((await request.json()) as { display_name: string }).display_name
+        device.suggested_name = null
+        return HttpResponse.json(device)
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Use this name for 192.168.1.9' }))
+    expect(await screen.findByRole('link', { name: 'Omada' })).toBeInTheDocument()
+    expect(screen.queryByText(/Looks like/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Rename Omada' }))
+    const input = screen.getByRole('textbox', { name: 'New name for Omada' })
+    await user.clear(input)
+    await user.type(input, 'Controller{Enter}')
+    expect(await screen.findByRole('link', { name: 'Controller' })).toBeInTheDocument()
+  })
 })

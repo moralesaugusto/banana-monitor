@@ -23,7 +23,19 @@ class HealthTrend(BaseModel):
     buckets: list[HealthBucket]
 
 
+class Attention(BaseModel):
+    """What is waiting for a human, apart from devices and services that are down."""
+
+    services_to_review: int
+    approvals: int
+    failed_run_id: int | None
+    """The latest finished AI Mode run, when it ended with an error."""
+    alerts_missing: bool
+    """No alert rule is switched on, so nothing that breaks is reported."""
+
+
 class OverviewSummary(BaseModel):
+    attention: Attention
     devices: StatusCounts
     services: StatusCounts
     integrations_ok: int

@@ -80,7 +80,7 @@ export function AgentsPage() {
     <div>
       <PageHeader
         title="Agents"
-        description="Each agent has its own instructions, model, tools and loop limit. Agents never call each other: they subscribe to topics and publish to topics, and the message bus delivers. Pick an agent to see all of its settings; Edit opens it on its own screen."
+        description="An agent is a model plus its harness: the instructions, tools, limits and safety settings around it. Each agent has its own. Agents never call each other: they subscribe to topics and publish to topics, and the message bus delivers. Pick an agent to see all of its settings; Edit opens it on its own screen."
         actions={
           <Link to="/ai/agents/new" className={buttonClasses}>
             Add agent

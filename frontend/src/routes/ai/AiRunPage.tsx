@@ -29,7 +29,7 @@ export function AiRunPage() {
   return (
     <div>
       <PageHeader
-        title="AI Mode Single"
+        title="Single run"
         description="Start the agents and follow everything they do as one live log: the messages they exchange, each model call and each tool they run. Click a row for the detail."
       />
 

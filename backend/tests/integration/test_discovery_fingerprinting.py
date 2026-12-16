@@ -46,7 +46,7 @@ async def test_scan_attaches_banner_for_non_http_open_port(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A non-HTTP open port (no http_info) gets a plain TCP banner read
-    instead - see docs/discovery.md, the nmap-free alternative."""
+    instead - see internal notes, the nmap-free alternative."""
     from app.discovery.techniques import banner_grab
 
     network = (

@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiscoveredCandidate } from '../api/discovery'
 import { queryClient } from '../lib/queryClient'
 import { server } from '../test/mswServer'
@@ -28,6 +28,7 @@ describe('DiscoveryPage', () => {
     autoAccept = false
     autoAcceptPuts.length = 0
     server.use(
+      http.get('/api/devices', () => HttpResponse.json([{ id: 1, display_name: 'nas', primary_ip: '192.168.1.40' }])),
       http.get('/api/system/discovery-settings', () => HttpResponse.json({ auto_accept_services: autoAccept })),
       http.put('/api/system/discovery-settings', async ({ request }) => {
         const body = (await request.json()) as { auto_accept_services: boolean }
@@ -42,7 +43,7 @@ describe('DiscoveryPage', () => {
     server.use(http.get('/api/discovery/candidates', () => HttpResponse.json([])))
     renderPage()
 
-    const box = await screen.findByRole('checkbox', { name: /Automatically accept services/ })
+    const box = await screen.findByRole('checkbox', { name: /Automatically monitor services/ })
     expect(box).not.toBeChecked()
     await userEvent.click(box)
 
@@ -134,10 +135,10 @@ describe('DiscoveryPage', () => {
     expect(await screen.findByText(/192\.168\.1\.30:22/)).toBeInTheDocument()
     expect(screen.queryByText(/Looks like:/)).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Configure as/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Monitor' })).toBeInTheDocument()
   })
 
-  it('accepts every pending candidate with its default type/config via Accept all', async () => {
+  it('accepts every pending candidate with its default type/config via Monitor all', async () => {
     const candidates: DiscoveredCandidate[] = [
       {
         id: 10,
@@ -178,12 +179,47 @@ describe('DiscoveryPage', () => {
 
     renderPage()
 
-    await userEvent.click(await screen.findByRole('button', { name: /Accept all \(2\)/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /Monitor all \(2\)/ }))
 
     await waitFor(() => expect(accepted).toHaveLength(2))
     expect(accepted.map((a) => a.id).sort()).toEqual([10, 11])
     const byId = Object.fromEntries(accepted.map((a) => [a.id, a.body as { service_type: string }]))
     expect(byId[10].service_type).toBe('https')
     expect(byId[11].service_type).toBe('tcp')
+  })
+
+  it('groups services by device, and monitors or ignores a whole group', async () => {
+    const candidate = (id: number, ip: string, port: number): DiscoveredCandidate => ({
+      id,
+      candidate_type: 'service',
+      discovered_via: 'tcp_probe',
+      network_id: 1,
+      raw_attributes: { ip, port, protocol: 'tcp' },
+      first_seen_at: '',
+      last_seen_at: '',
+      times_seen: 1,
+      status: 'pending',
+      resulting_device_id: null,
+      resulting_service_id: null,
+    })
+    let pending = [candidate(1, '192.168.1.40', 22), candidate(2, '192.168.1.41', 22), candidate(3, '192.168.1.40', 445)]
+    const calls: string[] = []
+    const settle = (action: string) =>
+      http.post(`/api/discovery/candidates/:id/${action}`, ({ params }) => {
+        calls.push(`${action} ${params.id}`)
+        pending = pending.filter((c) => c.id !== Number(params.id))
+        return action === 'ignore' ? new HttpResponse(null, { status: 204 }) : HttpResponse.json({ id: 9 }, { status: 201 })
+      })
+    server.use(http.get('/api/discovery/candidates', () => HttpResponse.json(pending)), settle('ignore'), settle('accept-service'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Monitor all on nas' }))
+    await waitFor(() => expect(calls).toEqual(['accept-service 1', 'accept-service 3']))
+    await waitFor(() => expect(screen.queryByText('nas')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ignore all on 192.168.1.41' }))
+    expect(await screen.findByText(/Nothing pending review/)).toBeInTheDocument()
+    expect(calls).toEqual(['accept-service 1', 'accept-service 3', 'ignore 2'])
   })
 })

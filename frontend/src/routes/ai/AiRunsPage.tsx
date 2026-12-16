@@ -15,6 +15,7 @@ import {
   type StatusTab,
 } from '../../lib/runFilters'
 import { RunFilterPanel } from './RunFilterPanel'
+import { RunResult } from './RunResult'
 
 function duration(startedAt: string, finishedAt: string | null): string {
   if (finishedAt == null) return 'running'
@@ -50,7 +51,7 @@ export function AiRunsPage() {
   const chips = (['model', 'agent', 'tool'] as const).flatMap((facet) => filters[facet].map((value) => ({ facet, value })))
   return (
     <div>
-      <PageHeader title="Run history" description="Every AI Mode run is kept with its full trace so you can review and learn from it. Open a run for the full step-by-step trace; a failed or odd-looking run's reason is shown here too, so you don't have to open every one to triage." />
+      <PageHeader title="Run history" description="The harness records every AI Mode run with its full trace, so you can review and learn from it. Open a run for the full step-by-step trace; a failed or odd-looking run's reason is shown here too, so you don't have to open every one to triage." />
       <div className="mt-6 flex flex-wrap gap-1 border-b border-line">
         {TABS.map(([tab, label]) => (
           <button
@@ -91,13 +92,13 @@ export function AiRunsPage() {
                 <th className="px-4 py-2.5 font-medium">Started</th>
                 <th className="px-4 py-2.5 font-medium">Duration</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
+                <th className="px-4 py-2.5 font-medium">Result</th>
                 <th className="px-4 py-2.5 font-medium">Entry agent</th>
                 <th className="px-4 py-2.5 font-medium">Model</th>
                 <th className="px-4 py-2.5 font-medium">Targets</th>
                 <th className="px-4 py-2.5 font-medium">Steps</th>
                 <th className="px-4 py-2.5 font-medium">Recorded</th>
                 <th className="px-4 py-2.5 font-medium">Tokens</th>
-                <th className="px-4 py-2.5 font-medium">Error / summary</th>
               </tr>
             </thead>
             <tbody>
@@ -131,6 +132,14 @@ export function AiRunsPage() {
                     {run.stop_reason === 'manual' && <span className="ml-1 text-xs text-fg-muted">stopped by hand</span>}
                     {run.started_by === 'schedule' && <span className="ml-1 text-xs text-fg-subtle">scheduled</span>}
                   </td>
+                  <td className="min-w-60 max-w-64 px-4 py-2.5 text-xs">
+                    <RunResult run={run} />
+                    {(run.error || run.summary) && (
+                      <div className={`truncate ${run.error ? 'text-red-600' : 'text-fg-muted'}`} title={run.error ?? run.summary ?? undefined}>
+                        {run.error ?? run.summary}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-4 py-2.5 text-fg-muted">
                     {run.entry_agent ? (
                       <FilterCell title={`Filter by agent ${run.entry_agent}`} onClick={() => select('agent', run.entry_agent!)}>
@@ -152,15 +161,6 @@ export function AiRunsPage() {
                   <td className="px-4 py-2.5 tabular-nums">{run.services_recorded}</td>
                   <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-fg-muted">
                     {run.prompt_tokens} / {run.completion_tokens}
-                  </td>
-                  <td className="max-w-72 truncate px-4 py-2.5 text-xs" title={run.error ?? run.summary ?? undefined}>
-                    {run.error ? (
-                      <span className="text-red-600">{run.error}</span>
-                    ) : run.summary ? (
-                      <span className="text-fg-muted">{run.summary}</span>
-                    ) : (
-                      <span className="text-fg-subtle">—</span>
-                    )}
                   </td>
                 </tr>
               ))}

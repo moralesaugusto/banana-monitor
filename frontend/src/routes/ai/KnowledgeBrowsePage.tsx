@@ -246,7 +246,7 @@ function EntryRow({ entry, collectionId }: { entry: KnowledgeEntrySummary; colle
 }
 
 /** The detail view a Knowledge Map click lands on (`?entry=<id>`): full content plus the
- * embedding metadata no other page shows, so a model/dimension mismatch (docs/decisions.md) is
+ * embedding metadata no other page shows, so a model/dimension mismatch (internal notes) is
  * something you can actually go look at. */
 function EntryDetail({ entryId, onClose }: { entryId: number; onClose: () => void }) {
   const { data: entry } = useKnowledgeEntry(entryId)
@@ -283,9 +283,7 @@ function EntryDetail({ entryId, onClose }: { entryId: number; onClose: () => voi
 }
 
 /** Browse, add, edit, delete and bulk-prune the knowledge base's collections and entries. Stays
- * reachable by direct URL even while the knowledge base is switched off - a banner says so. The
- * sidebar itself hides this link (and Map/Learn) while off, keeping only Knowledge > Settings,
- * since there is nothing useful to browse yet (see Sidebar.tsx's navGroups). */
+ * reachable by direct URL even while the knowledge base is switched off - a banner says so. */
 export function KnowledgeBrowsePage() {
   const { data: aiSettings } = useAiModeSettings()
   const { data: collections, isLoading } = useKnowledgeCollections()

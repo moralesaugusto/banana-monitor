@@ -5,7 +5,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.db.session import get_databases
-from app.domain.models import AiRun, HostFinding
+from app.domain.enums import AlertState, EntityType
+from app.domain.models import AiRun, AiRunStep, AlertStateRow, HostFinding
 from app.llm.agent_tools import AgentToolError, dispatch
 from app.reports.run_report import collect_scopes, save_run_reports
 
@@ -160,3 +161,66 @@ async def test_a_narratives_own_headings_stay_below_the_reports_sections(client:
 
     content = (await client.get(f"/api/reports/{report_id}")).json()["content"]
     assert "### Title" in content and "### Summary" in content and "\n# Title" not in content
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_says_in_one_sentence_how_it_went(client: AsyncClient) -> None:
+    databases = get_databases()
+    network = await _network(client, "lan", "10.0.0.0/24")
+    for last in (1, 2, 3, 4):
+        await _device(client, f"h{last}", f"10.0.0.{last}", network)
+    h4 = next(d for d in (await client.get("/api/devices")).json() if d["display_name"] == "h4")
+    web = {"name": "web", "service_type": "tcp", "device_id": h4["id"]}
+    config = {"host": "10.0.0.4", "port": 1}
+    service_id = (await client.post("/api/services", json={**web, "config": config})).json()["id"]
+    run_id = await _run(databases, [])
+    await _finding(databases, run_id, "10.0.0.1", "vulnerability", "old ssh", "high")
+    await _finding(databases, run_id, "10.0.0.1", "os", "Debian")
+    async with databases.app_session_factory() as session:
+        calls = [
+            ("ssh_readonly", {"host": "10.0.0.2"}, {"stdout": "ok"}),
+            ("run_nmap", {"target": "10.0.0.3"}, {"error": "refused"}),
+            ("run_nmap", {"target": "192.0.2.1"}, {"open": []}),
+            ("http_inspect", {"service_id": service_id}, {"status": 200}),
+            ("list_inspect_targets", {}, []),
+        ]
+        for idx, (name, request, response) in enumerate(calls):
+            session.add(
+                AiRunStep(run_id=run_id, idx=idx, kind="tool", name=name, request=request, response=response)
+            )
+        await session.commit()
+
+    assert (await client.get(f"/api/ai-mode/runs/{run_id}")).json()["result"] is None  # still running
+    report_ids = await save_run_reports(databases, run_id, await collect_scopes(databases, run_id), None, [])
+    async with databases.app_session_factory() as session:
+        run = await session.get(AiRun, run_id)
+        run.status, run.stop_reason = "done", "time_limit"
+        await session.commit()
+
+    run = (await client.get("/api/ai-mode/runs")).json()[0]
+    # The refused call and the unknown address are not devices that were checked.
+    assert run["result"] == "Checked 3 devices, found 1 problem, stopped at the time limit."
+    assert run["report_id"] == report_ids[-1]
+    assert (await client.get("/api/ai-mode/status")).json()["last_run"]["result"] == run["result"]
+
+
+@pytest.mark.asyncio
+async def test_a_report_can_be_made_while_an_alert_is_active(client: AsyncClient) -> None:
+    await _device(client, "backup", "10.0.0.1", await _network(client, "lan", "10.0.0.0/24"))
+    device_id = (await client.get("/api/devices")).json()[0]["id"]
+    rule = {"name": "Host gone", "condition_type": "device_down", "parameters": {}}
+    rule_id = (await client.post("/api/alerts/rules", json=rule)).json()["id"]
+    async with get_databases().app_session_factory() as session:
+        session.add(
+            AlertStateRow(
+                alert_rule_id=rule_id,
+                entity_type=EntityType.DEVICE,
+                entity_id=device_id,
+                state=AlertState.FIRING,
+            )
+        )
+        await session.commit()
+
+    report = await client.post("/api/reports/snapshot")
+    assert report.status_code == 201
+    assert "| Host gone | device backup | firing |" in report.json()["content"]

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   defaultAcceptPayload,
@@ -9,6 +9,7 @@ import {
   type DiscoveredCandidate,
   type ServiceCandidateAttrs,
 } from '../api/discovery'
+import { useDevices } from '../api/devices'
 import { useDiscoverySettings, useUpdateDiscoverySettings } from '../api/system'
 import { SERVICE_TYPES, type ServiceType } from '../api/types'
 import { Badge } from '../components/Badge'
@@ -20,7 +21,7 @@ const selectClasses = 'rounded-control border border-line bg-surface px-2 py-1 t
 const acceptButtonClasses = 'rounded-control bg-accent px-2 py-1 text-xs font-medium text-on-accent hover:brightness-95'
 
 /** Friendly labels for a discovery probe's best-effort product guess
- * (raw_attributes.suggested_integration_type) - see docs/integrations.md's
+ * (raw_attributes.suggested_integration_type) - see internal notes'
  * fingerprinting section. Never a hard classification. */
 const SUGGESTION_LABELS: Record<string, string> = {
   generic_ssh: 'Generic (SSH)',
@@ -50,9 +51,6 @@ function ServiceCandidateRow({ candidate }: { candidate: DiscoveredCandidate }) 
 
   return (
     <tr className="border-b border-line last:border-b-0">
-      <td className="px-4 py-2.5 align-top">
-        <Badge tone="neutral">Service</Badge>
-      </td>
       <td className="px-4 py-2.5 align-top">
         <div className="font-mono">
           {attrs.ip}:{attrs.port} <span className="text-fg-muted">({attrs.protocol})</span>
@@ -95,7 +93,7 @@ function ServiceCandidateRow({ candidate }: { candidate: DiscoveredCandidate }) 
             ))}
           </select>
           <button type="button" className={acceptButtonClasses} onClick={handleAccept}>
-            Accept
+            Monitor
           </button>
           <button
             type="button"
@@ -128,7 +126,7 @@ function AutoAcceptToggle() {
   return (
     <label
       className="mt-4 flex items-center gap-2 text-sm"
-      title="New services are accepted and monitored as soon as they are seen, without waiting for review. Ignored services stay ignored."
+      title="New services are monitored as soon as they are seen, without waiting for review. Ignored services stay ignored."
     >
       <input
         type="checkbox"
@@ -136,56 +134,71 @@ function AutoAcceptToggle() {
         disabled={update.isPending}
         onChange={(e) => update.mutate({ auto_accept_services: e.target.checked })}
       />
-      Automatically accept services as they are discovered
+      Automatically monitor services as they are discovered
     </label>
   )
 }
 
 export function DiscoveryPage() {
   const { data: candidates, isLoading } = useDiscoveredCandidates()
+  const { data: devices } = useDevices()
   const acceptService = useAcceptService()
-  const [acceptingAll, setAcceptingAll] = useState(false)
+  const ignore = useIgnoreCandidate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  async function handleAcceptAll() {
-    if (!candidates || candidates.length === 0) return
-    setAcceptingAll(true)
+  // Sequential, not Promise.all: each call refetches the candidates list, and the backend registers
+  // services with the live scheduler one at a time anyway.
+  async function forEach(items: DiscoveredCandidate[], action: (candidate: DiscoveredCandidate) => Promise<unknown>) {
+    setBusy(true)
+    setError(null)
     try {
-      // Sequential, not Promise.all: each acceptance invalidates and refetches
-      // the candidates list, and the backend registers the new Service with
-      // the live scheduler one at a time anyway - no need to race that.
-      for (const candidate of candidates) {
-        await acceptService.mutateAsync(defaultAcceptPayload(candidate))
-      }
+      for (const candidate of items) await action(candidate)
+    } catch (cause) {
+      setError(`Stopped before the end: ${(cause as Error).message}`)
     } finally {
-      setAcceptingAll(false)
+      setBusy(false)
     }
   }
+  const monitorAll = (items: DiscoveredCandidate[]) =>
+    forEach(items, (candidate) => acceptService.mutateAsync(defaultAcceptPayload(candidate)))
+  const ignoreAll = (items: DiscoveredCandidate[], name: string) => {
+    if (confirm(`Ignore ${items.length} service(s) on ${name}? They will not be offered again.`))
+      void forEach(items, (candidate) => ignore.mutateAsync(candidate.id))
+  }
+
+  const groups = new Map<string, DiscoveredCandidate[]>()
+  for (const candidate of candidates ?? []) {
+    const ip = String(candidate.raw_attributes.ip)
+    groups.set(ip, [...(groups.get(ip) ?? []), candidate])
+  }
+  const names = new Map(devices?.map((device) => [device.primary_ip, device.display_name]))
 
   return (
     <div>
       <PageHeader
         title="Discovery"
-        description="Services seen on your networks, waiting for review. Accept to start monitoring them, or ignore to suppress. Unre-seen candidates expire automatically after 30 days. Devices are populated automatically as they're seen — see the Devices page."
+        description="Services seen on your networks, grouped by device and waiting for you. Monitor the ones you care about and ignore the rest. Services that are not seen again for 30 days drop off this list."
         actions={
           <button
             type="button"
             className="rounded-control bg-accent px-3 py-1.5 text-sm font-medium text-on-accent transition-colors hover:brightness-95 disabled:opacity-50"
-            onClick={handleAcceptAll}
-            disabled={acceptingAll || !candidates || candidates.length === 0}
+            onClick={() => monitorAll(candidates ?? [])}
+            disabled={busy || !candidates || candidates.length === 0}
           >
-            {acceptingAll ? 'Accepting…' : `Accept all (${candidates?.length ?? 0})`}
+            {busy ? 'Working…' : `Monitor all (${candidates?.length ?? 0})`}
           </button>
         }
       />
 
       <AutoAcceptToggle />
+      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
 
       <div className="mt-6 overflow-x-auto">
         <Card className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-line text-fg-muted">
-                <th className="px-4 py-2.5 font-medium">Kind</th>
                 <th className="px-4 py-2.5 font-medium">Details</th>
                 <th className="px-4 py-2.5 font-medium">Seen</th>
                 <th className="px-4 py-2.5 font-medium">Actions</th>
@@ -194,24 +207,60 @@ export function DiscoveryPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-3 text-fg-muted" colSpan={4}>
+                  <td className="px-4 py-3 text-fg-muted" colSpan={3}>
                     Loading…
                   </td>
                 </tr>
               )}
               {candidates?.length === 0 && (
                 <tr>
-                  <td className="px-4 py-3 text-fg-muted" colSpan={4}>
+                  <td className="px-4 py-3 text-fg-muted" colSpan={3}>
                     Nothing pending review. Trigger a scan from the Networks page.
                   </td>
                 </tr>
               )}
               {/* Device candidates auto-provision into real Devices on first
-                  observation now (see docs/decisions.md), so this queue only
+                  observation now (see internal notes), so this queue only
                   ever holds service candidates. */}
-              {candidates?.map((candidate) => (
-                <ServiceCandidateRow key={candidate.id} candidate={candidate} />
-              ))}
+              {[...groups].map(([ip, items]) => {
+                const name = names.get(ip) ?? ip
+                return (
+                  <Fragment key={ip}>
+                    <tr className="border-b border-line bg-fg-subtle/5">
+                      <th scope="rowgroup" colSpan={2} className="px-4 py-2 font-medium">
+                        {name}
+                        {name !== ip && <span className="ml-2 font-mono text-xs font-normal text-fg-muted">{ip}</span>}
+                        <span className="ml-2 text-xs font-normal text-fg-muted">
+                          {items.length} {items.length === 1 ? 'service' : 'services'}
+                        </span>
+                      </th>
+                      <td className="whitespace-nowrap px-4 py-2">
+                        <button
+                          type="button"
+                          className={`${acceptButtonClasses} disabled:opacity-50`}
+                          aria-label={`Monitor all on ${name}`}
+                          disabled={busy}
+                          onClick={() => monitorAll(items)}
+                        >
+                          Monitor all
+                        </button>
+                        <button
+                          type="button"
+                          className="ml-2 text-xs text-fg-muted hover:underline disabled:opacity-50"
+                          aria-label={`Ignore all on ${name}`}
+                          disabled={busy}
+                          onClick={() => ignoreAll(items, name)}
+                        >
+                          Ignore all
+                        </button>
+                      </td>
+                    </tr>
+                    {items.map((candidate) => (
+                      <ServiceCandidateRow key={candidate.id} candidate={candidate} />
+                    ))}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
         </Card>

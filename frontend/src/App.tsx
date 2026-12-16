@@ -19,6 +19,7 @@ import { WorkflowPage } from './routes/ai/WorkflowPage'
 import { AiToolsPage } from './routes/ai/AiToolsPage'
 import { AiTracePage } from './routes/ai/AiTracePage'
 import { KnowledgeBrowsePage } from './routes/ai/KnowledgeBrowsePage'
+import { KnowledgeHub } from './routes/ai/KnowledgeHub'
 import { KnowledgeLearnPage } from './routes/ai/KnowledgeLearnPage'
 import { KnowledgeMapPage } from './routes/ai/KnowledgeMapPage'
 import { KnowledgeSettingsPage } from './routes/ai/KnowledgeSettingsPage'
@@ -63,10 +64,12 @@ function App() {
             <Route path="ai/messages" element={<MessagesPage />} />
             <Route path="ai/bus" element={<BusPage />} />
             <Route path="ai/map" element={<AiMapPage />} />
-            <Route path="ai/knowledge" element={<KnowledgeBrowsePage />} />
-            <Route path="ai/knowledge/map" element={<KnowledgeMapPage />} />
-            <Route path="ai/knowledge/settings" element={<KnowledgeSettingsPage />} />
-            <Route path="ai/knowledge/learn" element={<KnowledgeLearnPage />} />
+            <Route path="ai/knowledge" element={<KnowledgeHub />}>
+              <Route index element={<KnowledgeBrowsePage />} />
+              <Route path="map" element={<KnowledgeMapPage />} />
+              <Route path="settings" element={<KnowledgeSettingsPage />} />
+              <Route path="learn" element={<KnowledgeLearnPage />} />
+            </Route>
             <Route path="ai/config" element={<AiConfigPage />} />
             <Route path="ai/tools" element={<AiToolsPage />} />
             <Route path="ai/learn" element={<AiLearnPage />} />

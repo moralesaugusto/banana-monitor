@@ -11,7 +11,7 @@ time. That failure is expected and handled: a single warning is logged the
 first time it happens per process (not once per host, which would spam the
 log every scan cycle), and scanning proceeds exactly as it did before this
 module existed. Grant the unit `AmbientCapabilities=CAP_NET_RAW` (see
-docs/deployment.md) to actually get OS results.
+internal notes) to actually get OS results.
 """
 
 import asyncio
@@ -97,7 +97,7 @@ async def scan_host(
         if "requires root privileges" in stderr and not _warned_unavailable:
             logger.warning(
                 "nmap_os_detection_unprivileged",
-                detail="nmap -O needs CAP_NET_RAW/root - see docs/deployment.md",
+                detail="nmap -O needs CAP_NET_RAW/root",
             )
             _warned_unavailable = True
         else:

@@ -182,7 +182,7 @@ export function MessagesPage() {
     <div>
       <PageHeader
         title="Messages"
-        description="Every message agents publish to the bus, in order. A publisher never addresses a recipient: it names a topic, and the bus delivers to whoever subscribed. Click a row to see why it was delivered. Messages an agent must clear with you appear as approvals."
+        description="Every message agents publish to the bus, in order. A publisher never addresses a recipient: it names a topic, and the bus delivers to whoever subscribed. Click a row to see why it was delivered. When an agent needs your permission, the harness holds its message here as an approval."
       />
       <div className="mt-4">
         <RunPicker runs={runs} run={run} onChange={setChosen} />

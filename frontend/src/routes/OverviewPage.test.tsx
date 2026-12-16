@@ -21,6 +21,7 @@ function renderPage() {
 }
 
 const overview: OverviewSummary = {
+  attention: { services_to_review: 0, approvals: 0, failed_run_id: null, alerts_missing: false },
   devices: { up: 10, down: 2, degraded: 1, unknown: 0 },
   services: { up: 8, down: 1, degraded: 0, unknown: 0 },
   integrations_ok: 2,
@@ -97,11 +98,11 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('Network overview')).toBeInTheDocument()
     expect(screen.getByText('24h health trend')).toBeInTheDocument()
-    expect(screen.getByText('Needs attention')).toBeInTheDocument()
+    expect(screen.getByText('Down or degraded')).toBeInTheDocument()
     expect(screen.getByText('Slowest services')).toBeInTheDocument()
     expect(screen.getByText('Recent events')).toBeInTheDocument()
 
-    // Needs attention: the down device shows up with a link to its detail page.
+    // Down or degraded: the down device shows up with a link to its detail page.
     const brokenLink = await screen.findByRole('link', { name: /router\.lan/ })
     expect(brokenLink).toHaveAttribute('href', '/devices/1')
 
@@ -120,6 +121,43 @@ describe('OverviewPage', () => {
     // devices: 10 up, 2 down, 1 degraded -> (10 + 0.5)/13 = ~81%; services: 8 up, 1 down -> 8/9 = ~89%; avg ~85
     expect(await screen.findByRole('img', { name: /Health score: 85/ })).toBeInTheDocument()
     expect(screen.getByText('No pending alerts.')).toBeInTheDocument()
+  })
+
+  it('lists what waits for a human, each with one button, and nothing when all is done', async () => {
+    mockDashboard()
+    const { unmount } = renderPage()
+    expect(await screen.findByText('Network overview')).toBeInTheDocument()
+    expect(screen.queryByText('Needs your attention')).not.toBeInTheDocument()
+    unmount()
+
+    queryClient.clear()
+    server.use(
+      http.get('/api/overview', () =>
+        HttpResponse.json({
+          ...overview,
+          attention: { services_to_review: 37, approvals: 1, failed_run_id: 4, alerts_missing: true },
+        }),
+      ),
+    )
+    renderPage()
+    expect(await screen.findByText('37 services found and not monitored yet')).toBeInTheDocument()
+    expect(screen.getByText('1 agent request waits for your approval')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/discovery')
+    expect(screen.getByRole('link', { name: 'Answer' })).toHaveAttribute('href', '/ai/messages')
+    expect(screen.getByRole('link', { name: 'See what happened' })).toHaveAttribute('href', '/ai/runs/4')
+    expect(screen.getByRole('link', { name: 'Add an alert' })).toHaveAttribute('href', '/alerts')
+  })
+
+  it('names the device behind a pending alert', async () => {
+    mockDashboard()
+    const alert = {
+      id: 1, alert_rule_id: 1, entity_type: 'device', entity_id: 1, state: 'firing',
+      state_changed_at: '2026-11-17T10:00:00Z', last_evaluated_at: null,
+    }
+    server.use(http.get('/api/overview', () => HttpResponse.json({ ...overview, firing_alerts: [alert] })))
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText('router.lan')).toHaveLength(2)) // the alert and "Down or degraded"
+    expect(screen.queryByText('device #1')).not.toBeInTheDocument()
   })
 
   it('keeps the wizard within reach after setup, with how much of it is done', async () => {

@@ -5,7 +5,7 @@ memory_max_entries_per_agent moves from 30 (an arbitrary round number) to 50 - a
 memory survives roughly two full scheduled cycles before the oldest notes are pruned.
 memory_max_inject_chars moves from 3000 to 4000 (~1000 tokens) in proportion, so the larger
 retained history is matched by a proportionally larger share actually reaching the model -
-see docs/decisions.md and docs/ai-cost-and-models.md's "Agent memory" section.
+see internal notes and internal notes' "Agent memory" section.
 
 Revision ID: f7081922b3c4
 Revises: e6f7081921a2

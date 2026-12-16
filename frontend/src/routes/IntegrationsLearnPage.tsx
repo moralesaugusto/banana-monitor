@@ -4,7 +4,7 @@ import { Card } from '../components/Card'
 import { PageHeader } from '../components/PageHeader'
 
 /** Plain-language "what it watches / what it needs" per built-in plugin, keyed by type_key. Rewritten
- * for an end user from each plugin's own docstring and docs/integrations.md - not copy-pasted, those are
+ * for an end user from each plugin's own docstring and internal notes - not copy-pasted, those are
  * written for developers. Falls back to the plugin's own display_name/no-credential note for anything
  * registered that isn't listed here, so a future plugin never renders a blank card. */
 const PLUGIN_GUIDE: Record<string, string> = {

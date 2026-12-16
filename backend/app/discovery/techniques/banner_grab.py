@@ -6,7 +6,7 @@ and others send an identifying line the instant a TCP connection opens,
 before the client sends anything (`SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6`,
 `220 ProFTPD 1.3.6 Server`, etc). Reading whatever a freshly-opened
 connection sends, with a short timeout and no bytes written, is enough to
-identify most non-HTTP services at a useful level - see docs/discovery.md.
+identify most non-HTTP services at a useful level - see internal notes.
 This is the alternative to `nmap -sV`/`-O` for people who don't want to
 install nmap or grant it raw-socket capabilities (`techniques/nmap_scan.py`
 stays available as an optional extra for full OS fingerprinting).

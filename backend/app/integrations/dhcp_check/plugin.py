@@ -45,7 +45,7 @@ class DhcpCheckPlugin:
     transaction ID. This is inherently best-effort: RFC 2131 has the server
     reply to UDP port 68 (the standard DHCP client port), not to an arbitrary
     ephemeral source port, so a strictly RFC-compliant server/firewall may
-    never reply here even though it is healthy - see docs/integrations.md for
+    never reply here even though it is healthy - see internal notes for
     the full "known limitation" note. Service-backed like http_tcp/dns - no
     credential, no Device auto-provisioning.
     """

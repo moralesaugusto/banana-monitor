@@ -31,7 +31,7 @@ export type ServiceCandidateAttrs = {
   banner?: string
   /** Best-effort `nmap -sV` product/version guess for this port, only
    * present when nmap OS detection is enabled (opt-in, see
-   * docs/discovery.md) - a second opinion alongside the HTTP-probe-based
+   * internal notes) - a second opinion alongside the HTTP-probe-based
    * `http`/`suggested_integration_type` fields above. */
   nmap_service?: { product?: string; version?: string; extrainfo?: string }
 }

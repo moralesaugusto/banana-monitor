@@ -16,7 +16,7 @@ class AssistantConfigRead(BaseModel):
     max_tool_iterations: int
     llm_timeout_seconds: float
     full_access: bool
-    """False (default): read tools only. True ("god mode"): every curated tool, including safe
+    """False (default): read tools only. True: every curated tool, including safe
     writes. Enforced server-side either way - see AssistantConfig.full_access."""
 
 

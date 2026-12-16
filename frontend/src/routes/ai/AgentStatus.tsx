@@ -14,6 +14,7 @@ import {
 import { Card } from '../../components/Card'
 import { SaveBar } from '../../components/SaveBar'
 import { formatDuration } from '../../lib/format'
+import { RunResult } from './RunResult'
 
 const inputClasses = 'mt-1 w-full rounded-control border border-line bg-surface px-2 py-1 text-sm'
 const buttonClasses =
@@ -100,7 +101,7 @@ function RunBanner({ status }: { status: AiStatus }) {
           No run is active.{' '}
           <span className="font-normal text-fg-muted">
             {!status.ai_enabled
-              ? 'AI Mode is switched off (Settings).'
+              ? 'AI Mode is switched off (Settings > AI).'
               : next
                 ? next <= now
                   ? 'The next scheduled run starts within a minute.'
@@ -120,10 +121,8 @@ function RunBanner({ status }: { status: AiStatus }) {
       {start.isError && <p className="mt-2 text-xs text-red-600">{start.error.message}</p>}
       {last && (
         <p className="mt-2 text-xs text-fg-muted">
-          Last run #{last.id}: {last.status}
-          {last.stop_reason === 'time_limit' && ', stopped automatically at the time limit'}
-          {last.stop_reason === 'manual' && ', stopped by hand'}
-          {last.finished_at && `, finished ${new Date(last.finished_at).toLocaleString()}`}.
+          Last run #{last.id}
+          {last.finished_at && `, ${new Date(last.finished_at).toLocaleString()}`}: <RunResult run={last} />
         </p>
       )}
     </Card>
@@ -258,7 +257,7 @@ export function AgentRunButton({
             ? 'Bring this agent back into the run in progress.'
             : aiEnabled
               ? 'Start a run with this agent first; the others join in as messages reach them.'
-              : 'AI Mode is switched off (Settings).'
+              : 'AI Mode is switched off (Settings > AI).'
         }
         onClick={() => control.start.mutate({ agentId: agent.id, targets, message })}>
         {runActive ? 'Start agent' : 'Start'}

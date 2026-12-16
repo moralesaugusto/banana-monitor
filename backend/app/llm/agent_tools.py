@@ -369,7 +369,7 @@ async def _validate_scan_cidr(databases: Databases, cidr: str) -> tuple[_Net, in
     if not settings.allow_undefined_network_scan:
         raise AgentToolError(
             f"{cidr} is not inside any configured network, and scanning outside configured "
-            "networks is turned off (AI Mode > Settings > Discovery)"
+            "networks is turned off (Settings > AI > Discovery)"
         )
     if not any(_is_subnet_of(net, block) for block in _RFC1918):
         raise AgentToolError(

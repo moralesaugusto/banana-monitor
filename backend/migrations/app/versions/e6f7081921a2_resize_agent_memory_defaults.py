@@ -3,7 +3,7 @@
 A `remember` note is meant to be one short fact, not a paragraph, and the original per-note
 default (500 chars, ~125 tokens) was oversized for that. The injection budget (2000 chars, ~500
 tokens) is raised to 3000 (~750 tokens) so roughly the same number of notes (~15) still fit at
-the new, smaller per-note size - see docs/ai-cost-and-models.md's "Agent memory" section.
+the new, smaller per-note size - see internal notes' "Agent memory" section.
 
 Revision ID: e6f7081921a2
 Revises: d5e6f7081920

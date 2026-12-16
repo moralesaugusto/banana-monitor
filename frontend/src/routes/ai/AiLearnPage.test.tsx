@@ -39,7 +39,7 @@ describe('AiLearnPage tools and guardrails', () => {
     )
     renderPage()
 
-    expect(await screen.findByText('Part 4: tools and guardrails')).toBeInTheDocument()
+    expect(await screen.findByText('Part 4: the harness at work, tools and guardrails')).toBeInTheDocument()
     expect(screen.getByText(/Do the tool's own checks pass\?/)).toBeInTheDocument()
     expect(await screen.findByText('flag not allowed')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'run #9' })).toHaveAttribute('href', '/ai/runs/9')
@@ -50,5 +50,13 @@ describe('AiLearnPage tools and guardrails', () => {
     server.use(http.get('/api/ai-mode/tools/usage', () => HttpResponse.json([])))
     renderPage()
     expect(await screen.findByText(/No call has been stopped yet/)).toBeInTheDocument()
+  })
+
+  it('explains the harness and links each part to where it can be seen', async () => {
+    server.use(http.get('/api/ai-mode/tools/usage', () => HttpResponse.json([])))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'The model and its harness' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See Run history' })).toHaveAttribute('href', '/ai/runs')
+    expect(screen.getByRole('link', { name: 'See Agent harness' })).toHaveAttribute('href', '/ai/tools')
   })
 })

@@ -14,6 +14,7 @@ import {
 } from '../api/reports'
 import { Card } from '../components/Card'
 import { PageHeader } from '../components/PageHeader'
+import exampleReport from '../content/exampleReport.md?raw'
 
 const primaryButtonClasses =
   'rounded-control bg-accent px-3 py-1.5 text-sm font-medium text-on-accent transition-colors hover:brightness-95 disabled:opacity-50'
@@ -72,6 +73,26 @@ function ReportView({ id, onDeleted }: { id: number; onDeleted: () => void }) {
   )
 }
 
+/** What an AI run produces, for someone who has not run one yet. */
+function ExampleReport({ onClose }: { onClose: () => void }) {
+  return (
+    <Card className="p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-fg">Example report</h2>
+        <button type="button" className={ghostButtonClasses} onClick={onClose}>
+          Close example
+        </button>
+      </div>
+      <p className="mt-2 rounded-control bg-accent-soft px-3 py-2 text-sm text-fg-muted">
+        The network, devices and findings below are invented. This is the kind of report the AI agents write about yours.
+      </p>
+      <div className="report-body mt-4 overflow-x-auto text-sm text-fg">
+        <Markdown remarkPlugins={[remarkGfm]}>{exampleReport}</Markdown>
+      </div>
+    </Card>
+  )
+}
+
 export function ReportsPage() {
   const { data: reports, isLoading } = useReports()
   const snapshot = useCreateSnapshotReport()
@@ -80,6 +101,7 @@ export function ReportsPage() {
   const [searchParams] = useSearchParams()
   const requested = Number(searchParams.get('report')) || null
   const [selected, setSelected] = useState<number | null>(null)
+  const [showExample, setShowExample] = useState(false)
   const current = selected ?? requested ?? reports?.[0]?.id ?? null
 
   return (
@@ -93,7 +115,12 @@ export function ReportsPage() {
           type="button"
           className={primaryButtonClasses}
           disabled={snapshot.isPending}
-          onClick={() => snapshot.mutate(undefined, { onSuccess: (r) => setSelected(r.id) })}
+          onClick={() => snapshot.mutate(undefined, {
+              onSuccess: (r) => {
+                setShowExample(false)
+                setSelected(r.id)
+              },
+            })}
         >
           {snapshot.isPending ? 'Building…' : 'Create report now'}
         </button>
@@ -105,6 +132,9 @@ export function ReportsPage() {
           onClick={() => generate.mutate()}
         >
           Ask the reporter agent
+        </button>
+        <button type="button" className={ghostButtonClasses} onClick={() => setShowExample(true)}>
+          See an example
         </button>
         {reports && reports.length > 0 && (
           <button
@@ -130,7 +160,7 @@ export function ReportsPage() {
         )}
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[18rem_1fr]">
+      <div className="mt-6 grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <Card className="self-start overflow-hidden">
           {isLoading && <p className="p-4 text-sm text-fg-muted">Loading…</p>}
           {reports?.length === 0 && <p className="p-4 text-sm text-fg-muted">No reports yet.</p>}
@@ -145,7 +175,10 @@ export function ReportsPage() {
                 <button
                   type="button"
                   className={`w-full px-4 py-2.5 text-left hover:bg-accent-soft/60 ${report.id === current ? 'bg-accent-soft' : ''}`}
-                  onClick={() => setSelected(report.id)}
+                  onClick={() => {
+                    setShowExample(false)
+                    setSelected(report.id)
+                  }}
                 >
                   <div className="text-sm font-medium text-fg">{report.title}</div>
                   <div className="text-xs text-fg-muted">
@@ -156,7 +189,11 @@ export function ReportsPage() {
             ))}
           </ul>
         </Card>
-        {current !== null && <ReportView key={current} id={current} onDeleted={() => setSelected(null)} />}
+        {showExample ? (
+          <ExampleReport onClose={() => setShowExample(false)} />
+        ) : (
+          current !== null && <ReportView key={current} id={current} onDeleted={() => setSelected(null)} />
+        )}
       </div>
     </div>
   )

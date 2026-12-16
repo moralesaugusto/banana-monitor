@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # Off by default: `nmap -O` needs root/CAP_NET_RAW (the systemd unit runs
     # unprivileged - see deploy/banana.service) and adds several seconds per
     # host, so it's an explicit opt-in rather than a surprise cost/log-spam
-    # source on a stock install. See docs/discovery.md.
+    # source on a stock install. See internal notes.
     nmap_os_detection_enabled: bool = False
 
     # Initial values for the chat assistant and the AI agents the first time the database is created.

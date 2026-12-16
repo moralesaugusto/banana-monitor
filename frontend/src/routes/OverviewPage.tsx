@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useDevices } from '../api/devices'
-import { type HealthBucket, type StatusCounts, useHealthTrend, useOverview } from '../api/overview'
+import { type Attention, type HealthBucket, type StatusCounts, useHealthTrend, useOverview } from '../api/overview'
 import { useServices } from '../api/services'
 import { useDiscoverySettings, useUpdateDiscoverySettings } from '../api/system'
 import { AlertStateBadge } from '../components/AlertStateBadge'
@@ -9,11 +9,8 @@ import { HealthGauge, HealthRadar } from '../components/HealthGauge'
 import {
   AlertsIcon,
   DevicesIcon,
-  DiscoveryIcon,
-  EventsIcon,
   IntegrationsIcon,
   ServicesIcon,
-  SparkIcon,
 } from '../components/icons'
 import { PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
@@ -78,85 +75,6 @@ function Strip({ label, buckets, pick }: { label: string; buckets: HealthBucket[
   )
 }
 
-const CAPABILITIES = [
-  {
-    to: '/discovery',
-    icon: DiscoveryIcon,
-    title: 'Find',
-    text: 'Scans your networks and proposes new devices and services. Nothing is added until you review it.',
-  },
-  {
-    to: '/integrations',
-    icon: IntegrationsIcon,
-    title: 'Connect',
-    text: 'Reads richer detail over SSH, from Proxmox VE, and through HTTP or TCP checks. Credentials are stored encrypted.',
-  },
-  {
-    to: '/devices',
-    icon: DevicesIcon,
-    title: 'Watch',
-    text: 'Polls every device and service on a schedule and keeps their status, latency and history.',
-  },
-  {
-    to: '/alerts',
-    icon: AlertsIcon,
-    title: 'Alert',
-    text: 'Raises an alert only when a problem persists, so a flapping service does not flood you.',
-  },
-  {
-    to: '/events',
-    icon: EventsIcon,
-    title: 'Explain',
-    text: 'Records every status change, alert and discovery as an event, so you can see what happened and when.',
-  },
-  {
-    to: '/ai',
-    icon: SparkIcon,
-    title: 'Investigate',
-    text: 'Optional AI agents explore the network, record what they learn, and write reports you can read.',
-  },
-]
-
-/** A short, static explanation of what the platform is for and how its parts fit together. */
-function AboutSystem() {
-  return (
-    <Card className="mt-6 p-5">
-      <h2 className="text-base font-semibold">What Banana does</h2>
-      <p className="mt-0.5 text-xs text-fg-subtle">
-        <span className="font-medium text-fg-muted">B</span>uilt-in <span className="font-medium text-fg-muted">A</span>lerting
-        for <span className="font-medium text-fg-muted">N</span>etworks, <span className="font-medium text-fg-muted">A</span>
-        ppliances, <span className="font-medium text-fg-muted">N</span>odes and <span className="font-medium text-fg-muted">A</span>pps
-      </p>
-      <p className="mt-1 max-w-3xl text-sm text-fg-muted">
-        Banana is a self-hosted monitor for your home network. It discovers what is on the LAN, checks that it is working,
-        and tells you when it is not and why. It runs as one process on a machine you own, and your data and credentials
-        never leave it.
-      </p>
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {CAPABILITIES.map((item) => (
-          <Link
-            key={item.title}
-            to={item.to}
-            className="group flex gap-3 rounded-control border border-line p-3 transition-colors hover:bg-fg-subtle/10"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line text-fg-muted group-hover:text-fg">
-              <item.icon className="h-[18px] w-[18px]" />
-            </span>
-            <span>
-              <span className="block text-sm font-medium">{item.title}</span>
-              <span className="mt-0.5 block text-xs text-fg-muted">{item.text}</span>
-            </span>
-          </Link>
-        ))}
-      </div>
-      <p className="mt-4 text-xs text-fg-subtle">
-        The dashboard below summarizes the current state: the health score, what needs attention, and the last 24 hours.
-        Start with Discovery if the network is not set up yet.
-      </p>
-    </Card>
-  )
-}
-
 /** Keeps the wizard within reach once it was finished or dismissed. */
 function SetupAgain() {
   const done = Object.values(useDoneSteps())
@@ -213,13 +131,48 @@ function SetupOffer() {
   )
 }
 
+/** What waits for a human, each with the one button that deals with it. Hidden when nothing does. */
+function AttentionList({ attention }: { attention: Attention }) {
+  const { services_to_review: toReview, approvals, failed_run_id: failedRun, alerts_missing: alertsMissing } = attention
+  const items = [
+    approvals > 0 && {
+      text: `${approvals} agent ${approvals === 1 ? 'request waits' : 'requests wait'} for your approval`,
+      action: 'Answer',
+      to: '/ai/messages',
+    },
+    failedRun !== null && { text: `The last AI run (#${failedRun}) ended with an error`, action: 'See what happened', to: `/ai/runs/${failedRun}` },
+    alertsMissing && { text: 'No alert is switched on, so you are not told when something breaks', action: 'Add an alert', to: '/alerts' },
+    toReview > 0 && {
+      text: `${toReview} ${toReview === 1 ? 'service' : 'services'} found and not monitored yet`,
+      action: 'Review',
+      to: '/discovery',
+    },
+  ].filter((item) => item !== false)
+  if (items.length === 0) return null
+  return (
+    <Card className="mt-6 px-5 py-4">
+      <h2 className="text-base font-semibold">Needs your attention</h2>
+      <ul className="mt-2 divide-y divide-line text-sm">
+        {items.map((item) => (
+          <li key={item.to} className="flex flex-wrap items-center justify-between gap-3 py-2">
+            <span>{item.text}</span>
+            <Link to={item.to} className="rounded-control border border-line bg-surface px-3 py-1.5 font-medium text-fg hover:bg-fg-subtle/10">
+              {item.action}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
 export function OverviewPage() {
   const { data, isLoading } = useOverview()
   return (
     <div>
       <PageHeader title="Overview" description="What's broken right now, and why." />
       <SetupOffer />
-      <AboutSystem />
+      {data?.attention && <AttentionList attention={data.attention} />}
       {isLoading || !data ? <p className="mt-6 text-fg-muted">Loading…</p> : <Dashboard data={data} />}
     </div>
   )
@@ -279,7 +232,10 @@ function Dashboard({ data }: { data: Overview }) {
               {firing.slice(0, 5).map((state) => (
                 <li key={state.id} className="flex items-center justify-between py-2">
                   <span>
-                    {state.entity_type} #{state.entity_id}
+                    {(state.entity_type === 'device'
+                      ? devices?.find((d) => d.id === state.entity_id)?.display_name
+                      : state.entity_type === 'service' && services?.find((s) => s.id === state.entity_id)?.name) ||
+                      `${state.entity_type} #${state.entity_id}`}
                   </span>
                   <AlertStateBadge state={state.state} />
                 </li>
@@ -309,7 +265,7 @@ function Dashboard({ data }: { data: Overview }) {
 
       <Card className="p-4 lg:col-span-2">
         <h2 className="mb-3 flex items-center justify-between text-base font-medium">
-          Needs attention
+          Down or degraded
           <Link to="/devices" className="text-xs font-normal text-fg-muted hover:text-accent-strong">
             More ›
           </Link>

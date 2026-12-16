@@ -33,3 +33,4 @@ backend/data.bak*/
 # Local assistant settings
 .claude/settings.local.json
 backend/secrets/
+banana-monitor.tar*

@@ -181,15 +181,18 @@ LEGACY_SINVERGUENZA_PROMPT = (
     "speculate beyond the evidence."
 )
 # Absorbs Maestro's forensic scope (timeline, artifacts, hashing, VirusTotal) after that agent was
-# retired - see docs/decisions.md. Deliberately simpler than concatenating both old prompts: one
+# retired - see internal notes. Deliberately simpler than concatenating both old prompts: one
 # investigator, one job (find and publish), no report-writing of its own (that stays reporter's job).
 SINVERGUENZA_PROMPT = load_prompt("sinverguenza")
 
 
 def security_agents() -> list[AiAgent]:
-    def agent(name: str, role: str, prompt: str, tools: list[str], iterations: int, **extra: bool) -> AiAgent:
+    def agent(
+        name: str, label: str, role: str, prompt: str, tools: list[str], iterations: int, **extra: bool
+    ) -> AiAgent:
         return AiAgent(
             name=name,
+            display_name=label,
             role=role,
             system_prompt=prompt,
             temperature=0.2,
@@ -203,6 +206,7 @@ def security_agents() -> list[AiAgent]:
     return [
         agent(
             "bellaco",
+            "Health inspector",
             "Finds performance, update and health problems on hosts through their integrations",
             BELLACO_PROMPT,
             [
@@ -217,6 +221,7 @@ def security_agents() -> list[AiAgent]:
         ),
         agent(
             "sinverguenza",
+            "Security investigator",
             "Investigates security incidents on hosts, read-only; forensics and VirusTotal lookups included",
             SINVERGUENZA_PROMPT,
             [*_INSPECTION_TOOLS, "http_inspect", "submit_http_form", "record_finding"],
@@ -263,6 +268,7 @@ async def ensure_default_agents(session: AsyncSession) -> None:
                 ),
                 AiAgent(
                     name="reviewer",
+                    display_name="Reviewer",
                     role="Identifies and records the services behind open ports",
                     system_prompt=REVIEWER_PROMPT,
                     temperature=0.2,
@@ -377,7 +383,7 @@ settings.enabled_tools an administrator had already changed before AI Mode was e
 
 
 async def _seed_reviewer_nmap_handoff(session: AsyncSession) -> None:
-    """Deep service identification moved from discoverer to reviewer (see docs/decisions.md): runs
+    """Deep service identification moved from discoverer to reviewer (see internal notes): runs
     once. reviewer additively gets run_nmap and record_service (never removed if already customized),
     its subscription moves from discovery.service.found to discovery.ports.found and its prompt and
     loop limit are upgraded only if neither was ever edited. discoverer additively gets
@@ -458,7 +464,7 @@ async def _seed_run_reports(session: AsyncSession) -> None:
 
 async def _merge_maestro_into_sinverguenza(session: AsyncSession) -> None:
     """Maestro was retired - its forensic/VirusTotal role is now sinverguenza's job (see
-    docs/decisions.md). Runs once: deletes the maestro agent if it exists, carries over its
+    internal notes). Runs once: deletes the maestro agent if it exists, carries over its
     virustotal_lookup permission onto sinverguenza if it had been enabled there (an install that
     never opted maestro into VirusTotal does not get it switched on for sinverguenza either - still
     opt-in), updates sinverguenza's and reporter's prompts only where neither was ever edited, and
@@ -529,6 +535,7 @@ async def _seed_security_agents(session: AsyncSession) -> None:
 def reporter_agent() -> AiAgent:
     return AiAgent(
         name="reporter",
+        display_name="Reporter",
         role="Writes reports of the network and its services",
         system_prompt=REPORTER_PROMPT,
         temperature=0.2,

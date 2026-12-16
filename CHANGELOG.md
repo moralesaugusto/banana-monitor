@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.8.1] - 2026-12-15
+
+### Added (easier to try)
+- Releases come with a ready-to-run package (`banana-monitor.tar.gz`) that has the web pages built, so installing needs no Node.js. `make release` builds it, and `banana.py` says what is missing when `uv` or Node.js is needed.
+- The Reports page has **See an example**: a full AI report about an invented network, for anyone who has not connected a model yet.
+
+### Added (learn how agents work)
+- "How the agents work" explains the **harness**: everything around the model that gives it tools, checks its requests, limits it and records what it did, with a link to each part in the app. The README has a short version.
+- The app uses the term where it applies: "Tools and guardrails" is now **Agent harness** (same address), and the Agents, AI settings, Messages, Run history, About and setup wizard texts say what the harness does there.
+
+### Changed (clearer names)
+- The agents are shown as "Health inspector" (`bellaco`), "Security investigator" (`sinverguenza`), "Reviewer" and "Reporter", in reports too. A display name you chose is kept, and the names used in message topics do not change. New migration: applied on start.
+- "Full access (god mode)" for the chat assistant is now "Full access".
+- The README is shorter, starts with the install commands, and has new screenshots.
+
+### Fixed
+- Making a report failed while any alert was active. This affected saved reports, the reports at the end of an AI run and Telegram reports.
+- Wide reports no longer run off the right edge of the page.
+- Pending alerts on the Overview page show the name of the device or service instead of its number.
+
+### Changed (simpler menu)
+- The menu has five sections: **Overview**, **Network**, **Alerts**, **AI** and **Settings**. Click one to open its main page and see its other pages. Messages, Bus, Agent map, Single run, Agent harness and How it works are under **AI > Advanced**. Every address stays the same, so bookmarks keep working.
+- The knowledge base is one menu entry with tabs for Browse, Map, Settings and How it works.
+- Pages that shared a name are told apart: "Settings" for AI is now "AI settings", the agents' "Map" is "Agent map", and "AI Mode Single" is "Single run".
+- Messages that send you to a page name its new place in the menu.
+- On a phone, opening a submenu no longer closes the menu.
+
+### Added (less to figure out)
+- The Overview page lists what **needs your attention**: agent requests waiting for approval, a failed last AI run, no alert switched on and services to review, each with one button. The list is hidden when nothing waits.
+- Devices still listed by their IP address get a suggested name from their web page title, or their maker and role. Any device can be renamed right in the Devices list.
+- Each finished AI run says how it went in one sentence, such as "Checked 12 devices, found 2 problems, stopped at the time limit.", with a link to its report. Shown on the AI Workflow page, in the run history and on the run itself.
+
+### Changed (faster review)
+- The Discovery page groups services by device, with **Monitor all** and **Ignore all** per device. "Accept" is now called "Monitor".
+- The Overview card for broken devices and services is now called "Down or degraded".
+
+### Changed (easier first steps)
+- **Load models** shows a real list to pick from, for the agents' default, each agent and the chat assistant. Before, it only added hidden suggestions that the browser filtered by what was already typed.
+- The chat assistant has a **Use the agents' model** button that copies the agents' connection and timeout, so a model server is set up once.
+- The Overview page starts with the state of the network. "What Banana does" moved to the About page, and now says that using OpenRouter sends data outside.
+- On-screen texts no longer point to documentation files.
+
 ## [1.7.0] - 2026-12-15
 
 ### Added (setup wizard starts the agents)

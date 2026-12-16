@@ -20,6 +20,7 @@ from app.domain.bootstrap import ensure_default_site
 from app.domain.enums import CandidateType, EntityType, HealthStatus
 from app.domain.models import Device, DiscoveredCandidate, IntegrationTarget, Service
 from app.domain.roles import infer_role
+from app.domain.suggested_names import suggest_name
 from app.metrics.queries import get_latest_metric_values_for_entity, get_recent_metric_samples
 from app.scheduler.supervisor import get_supervisor
 
@@ -37,6 +38,21 @@ def _fingerprint_text(service: Service) -> str:
     return " ".join(str(v) for k, v in (service.fingerprint or {}).items() if k != "fingerprinted_at")
 
 
+async def _page_titles(session: AppSession) -> dict[str, list[str]]:
+    """The web page titles discovery saw, per IP address."""
+    attributes = DiscoveredCandidate.raw_attributes
+    title = attributes["http"]["title"].as_string()
+    rows = await session.execute(
+        select(attributes["ip"].as_string(), title)
+        .where(DiscoveredCandidate.candidate_type == CandidateType.SERVICE, title.is_not(None))
+        .order_by(DiscoveredCandidate.id)
+    )
+    titles: dict[str, list[str]] = {}
+    for ip, text in rows.all():
+        titles.setdefault(ip, []).append(text)
+    return titles
+
+
 @router.get("", response_model=list[DeviceListRead])
 async def list_devices(session: AppSession) -> list[DeviceListRead]:
     result = await session.execute(
@@ -44,9 +60,12 @@ async def list_devices(session: AppSession) -> list[DeviceListRead]:
         .order_by(Device.display_name)
         .options(selectinload(Device.addresses), selectinload(Device.services), selectinload(Device.network))
     )
+    devices = result.scalars().all()
+    titles = await _page_titles(session)
+    taken = {d.display_name.lower() for d in devices}
     oui_registry = get_oui_registry()
     reads = []
-    for device in result.scalars().all():
+    for device in devices:
         read = DeviceListRead.model_validate(device)
         addresses = sorted(device.addresses, key=lambda a: not a.is_primary)
         read.vendor = next(
@@ -56,6 +75,11 @@ async def list_devices(session: AppSession) -> list[DeviceListRead]:
         read.service_count = len(device.services)
         read.services_up = sum(1 for s in device.services if s.status is HealthStatus.UP)
         read.role = infer_role(device.device_type, [(s.port, _fingerprint_text(s)) for s in device.services])
+        if device.primary_ip and device.display_name == device.primary_ip:
+            read.suggested_name = suggest_name(
+                titles.get(device.primary_ip, []), read.vendor, read.role, device.primary_ip, taken
+            )
+            taken.add((read.suggested_name or "").lower())
         reads.append(read)
     return reads
 

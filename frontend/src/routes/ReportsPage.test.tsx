@@ -125,4 +125,22 @@ describe('ReportsPage', () => {
     expect(window.confirm).toHaveBeenCalled()
     await screen.findByText('No reports yet.')
   })
+
+  it('shows an example report before there is a real one', async () => {
+    server.use(http.get('/api/reports', () => HttpResponse.json([])))
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ReportsPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'See an example' }))
+    expect(screen.getByRole('heading', { name: 'Example report' })).toBeInTheDocument()
+    expect(screen.getByText(/findings below are invented/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vulnerabilities and security' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close example' }))
+    expect(screen.queryByRole('heading', { name: 'Example report' })).not.toBeInTheDocument()
+  })
 })

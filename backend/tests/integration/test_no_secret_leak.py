@@ -113,7 +113,7 @@ async def test_wallet_credential_never_appears_in_any_api_response(
     secret_field: str,
     secret: dict[str, str],
 ) -> None:
-    """Regression coverage for the credential wallet (docs/credentials.md): an Integration saved with a
+    """Regression coverage for the credential wallet (internal notes): an Integration saved with a
     credential but no host - still must never leak that credential via any read endpoint."""
     marker = f"{SECRET_MARKER}-wallet-{integration_type}"
     credential = (
@@ -154,7 +154,7 @@ async def test_wallet_credential_never_appears_in_any_api_response(
 @pytest.mark.asyncio
 async def test_network_credential_binding_never_leaks_secret(client: AsyncClient) -> None:
     """Regression coverage for the auto-login credential bindings added to
-    Networks (docs/decisions.md "Auto-login on discovery"): credential_id is
+    Networks (internal notes "Auto-login on discovery"): credential_id is
     stored as an opaque reference, same as Integration.credential_id, and
     must never surface via any read endpoint."""
     marker = f"{SECRET_MARKER}-sshkey"
@@ -248,7 +248,7 @@ async def test_windows_and_virustotal_secrets_never_appear_in_any_api_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # windows_winrm's validate_config() now makes a real connection attempt when host is set (see
-    # docs/decisions.md); this test is about secret leakage, not live connectivity, so the connection
+    # internal notes); this test is about secret leakage, not live connectivity, so the connection
     # itself is stubbed out.
     if integration_type == "windows_winrm":
         from app.integrations.windows_winrm.plugin import WindowsWinrmPlugin

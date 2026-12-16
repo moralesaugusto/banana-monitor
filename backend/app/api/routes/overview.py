@@ -6,10 +6,21 @@ from sqlalchemy import func, select
 from app.api.deps import AppSession, MetricsSession
 from app.api.schemas.alerts import AlertStateRead
 from app.api.schemas.events import EventRead
-from app.api.schemas.overview import HealthBucket, HealthTrend, OverviewSummary, StatusCounts
-from app.domain.enums import AlertState, EntityType, IntegrationStatus
+from app.api.schemas.overview import Attention, HealthBucket, HealthTrend, OverviewSummary, StatusCounts
+from app.domain.enums import AlertState, CandidateStatus, CandidateType, EntityType, IntegrationStatus
 from app.domain.metrics_models import CheckResult
-from app.domain.models import AlertStateRow, Device, Event, Integration, Service, utcnow
+from app.domain.models import (
+    AiMessage,
+    AiRun,
+    AlertRule,
+    AlertStateRow,
+    Device,
+    DiscoveredCandidate,
+    Event,
+    Integration,
+    Service,
+    utcnow,
+)
 
 router = APIRouter(prefix="/overview", tags=["overview"])
 
@@ -50,6 +61,32 @@ async def _status_counts(session: AppSession, model: type[Device] | type[Service
     return counts
 
 
+async def _attention(session: AppSession) -> Attention:
+    to_review = await session.scalar(
+        select(func.count())
+        .select_from(DiscoveredCandidate)
+        .where(
+            DiscoveredCandidate.candidate_type == CandidateType.SERVICE,
+            DiscoveredCandidate.status == CandidateStatus.PENDING,
+        )
+    )
+    approvals = await session.scalar(
+        select(func.count()).select_from(AiMessage).where(AiMessage.status == "held")
+    )
+    last_run = await session.scalar(
+        select(AiRun).where(AiRun.status != "running").order_by(AiRun.id.desc()).limit(1)
+    )
+    active_rules = await session.scalar(
+        select(func.count()).select_from(AlertRule).where(AlertRule.enabled.is_(True))
+    )
+    return Attention(
+        services_to_review=to_review or 0,
+        approvals=approvals or 0,
+        failed_run_id=last_run.id if last_run is not None and last_run.status == "error" else None,
+        alerts_missing=not active_rules,
+    )
+
+
 @router.get("", response_model=OverviewSummary)
 async def get_overview(session: AppSession) -> OverviewSummary:
     devices = await _status_counts(session, Device)
@@ -71,6 +108,7 @@ async def get_overview(session: AppSession) -> OverviewSummary:
     events_result = await session.execute(select(Event).order_by(Event.ts.desc()).limit(10))
 
     return OverviewSummary(
+        attention=await _attention(session),
         devices=devices,
         services=services,
         integrations_ok=integration_counts.get(IntegrationStatus.OK, 0),
