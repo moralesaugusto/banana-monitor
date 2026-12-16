@@ -1,12 +1,47 @@
 # Banana
 
-**Finds what is on your network, tells you what is wrong, and shows how it knows.**
+**AI agents that inspect your network and tell you what to fix first, inside a harness that shows you every step.**
 
-Banana (**B**uilt-in **A**lerting for **N**etworks, **A**ppliances, **N**odes and **A**pps) is self-hosted monitoring for a home or small office network. Optional AI agents, running on your own model, inspect your devices and write a report. You can watch every step they take, which also makes Banana a practical way to learn how AI agents work.
+![The top of an AI report: what to fix first, and why](assets/screenshots/report-closeup.png)
 
-![Overview](assets/screenshots/overview.png)
+<sub>An AI report from Banana. The network shown is invented.</sub>
 
-## Quick start
+Monitoring tools tell you that something is down. AI can tell you what it means, but it is hard to trust an agent you cannot see. Banana does both jobs in the open: it finds and monitors what is on your network, lets AI agents investigate it on a model you choose, and records every request they make.
+
+It is an open-source project for learning, not a commercial product. Use it to look after a home or small office network, and to see how AI agents really work.
+
+## Why look at it
+
+- **It gives you a decision, not a dashboard.** The report starts with what to fix today and what can wait.
+- **You can check the AI.** Open any run and read what the model was told, what it asked for, what ran and what came back.
+- **The model is not in charge.** It can only ask. The harness around it decides, and installing updates always waits for you.
+- **It runs on your own machine.** One process, SQLite, and a local model if you want one. No Docker and no cloud account.
+
+## How it works
+
+```mermaid
+flowchart LR
+    M["AI model<br/>(reads and writes text)"] -- "asks for a tool" --> H["Banana, the harness<br/>tools, checks, limits"]
+    H -- "result" --> M
+    H -- "allowed requests only" --> N["Your network"]
+    N -- "what it found" --> H
+    Y["You"] -- "approve updates" --> H
+    H --> R["Report and full record"]
+```
+
+A model only reads and writes text. The **harness** is everything around it that turns it into an agent and keeps it under control:
+
+| Part of the harness | What it does in Banana |
+|---|---|
+| Tools | An agent can only use the tools switched on for it |
+| Checks | Every request is checked before it runs: for example, scans stay inside the networks you configured and SSH commands must be read-only |
+| Approval | Installing updates always waits for you. You can require approval for every other tool too |
+| Limits | Run time, number of model calls, and a switch that blocks the agents' internet tools |
+| Record | Every model reply and tool call is saved |
+
+**Learn by watching:** in the app, **AI > Advanced > How it works** explains the loop, the harness and the messages between agents, and replays a real run from your own network.
+
+## Try it
 
 You need Linux and [uv](https://docs.astral.sh/uv/) (one small download). nmap is optional and gives better discovery.
 
@@ -16,18 +51,34 @@ cd banana-monitor
 python3 banana.py
 ```
 
-Open https://localhost:8000, accept the certificate once (it is made on your machine), and sign in with `admin` / `admin`. You choose a new password straight away, and the setup wizard finds your devices and turns on alerts.
+1. Open https://localhost:8000 and accept the certificate once (it is made on your machine).
+2. Sign in with `admin` / `admin` and choose a new password.
+3. Follow the setup wizard: it finds your devices and turns on alerts.
 
-No AI model yet? Open **Alerts > Reports > See an example** to see what the agents produce.
+**No AI model yet?** Open **Alerts > Reports > See an example** to read a full report straight away.
 
-## What you get
+## The agents
 
-- **One list of what needs you.** The Overview page shows what is down, what waits for a decision, and the button that deals with it.
-- **An inventory you did not have to type.** Banana scans your networks, suggests names for what it finds, and you choose what to monitor.
-- **Alerts that reach you.** Down, too slow, disk full or silent: shown in the app and, once you connect a bot, sent to Telegram.
-- **Broad coverage.** Linux (SSH), Windows (WinRM), Proxmox VE, AdGuard Home, Homebridge, TP-Link Omada, and HTTP, TCP, DNS and DHCP checks.
-- **AI agents you can check.** They look for missing updates, weak spots, failed logins and suspicious processes, then write a report as PDF or Markdown. Every step is recorded.
-- **Nothing to operate.** One Python process and SQLite. No Docker, no database server, no queue.
+| Agent | What it looks for |
+|---|---|
+| Master Discoverer (`discoverer`) | Open ports |
+| Reviewer (`reviewer`) | Which service is behind each port |
+| Health inspector (`bellaco`) | Missing updates, full disks, failed services. Can install updates, after you approve each time |
+| Security investigator (`sinverguenza`) | Failed logins, suspicious processes, changed accounts and SSH keys |
+| Reporter (`reporter`) | Writes the summary of each report |
+
+Agents never call each other: they pass messages you can read in the app, under the name in brackets.
+
+They need a model: [Ollama](https://ollama.com), any OpenAI-compatible server on your network, or OpenRouter. With a local model, what the agents read is not sent to an outside AI service; with OpenRouter it is.
+
+**Know the limits.** AI results can be wrong, so check a finding before you act on it. The two inspectors log in with read-only commands, but they can also send web requests, including form submissions, to devices on your network. To review those first, require approval for tool calls on the agent, or switch off its `submit_http_form` tool.
+
+## Useful without AI too
+
+- **Discovery:** scans your networks, suggests names for what it finds, and you choose what to monitor.
+- **Alerts:** down, too slow, disk full or silent, shown in the app and, once you connect a bot, sent to Telegram.
+- **Coverage:** Linux (SSH), Windows (WinRM), Proxmox VE, AdGuard Home, Homebridge, TP-Link Omada, and HTTP, TCP, DNS and DHCP checks.
+- **One list of what needs you:** what is down, what waits for a decision, and the button that deals with it.
 
 ## Screenshots
 
@@ -35,41 +86,9 @@ All data shown is invented.
 
 | | |
 |---|---|
-| ![AI report](assets/screenshots/report.png) | ![Agent workflow](assets/screenshots/workflow.png) |
-| ![Run history](assets/screenshots/runs.png) | ![Discovery](assets/screenshots/discovery.png) |
-| ![Devices](assets/screenshots/devices.png) | ![Network map](assets/screenshots/network-map.png) |
-
-## The AI agents
-
-Everything else works without them. They need a model: [Ollama](https://ollama.com), any OpenAI-compatible server on your network, or OpenRouter. With a local model, nothing leaves your network; OpenRouter receives what the agents read.
-
-| Agent | Job | Changes devices? |
-|---|---|---|
-| Master Discoverer (`discoverer`) | Finds open ports | Never |
-| Reviewer (`reviewer`) | Works out which service is behind each port | Never |
-| Health inspector (`bellaco`) | Operating system, updates, disk space, failed services | Only installs updates, and only after you approve each time |
-| Security investigator (`sinverguenza`) | Failed logins, suspicious processes, changed accounts and SSH keys | Never |
-| Reporter (`reporter`) | Writes the summary of each report | Never |
-
-The name in brackets is the one used in message topics. Agents never call each other: they pass messages you can read in the app. They can also keep a searchable knowledge base (off by default). AI results can be wrong, so check a finding before you act on it.
-
-### The agent harness
-
-A model only reads and writes text. The **harness** is everything around it that turns it into an agent and keeps it under control. In Banana the harness is the part you can see and change:
-
-- **Tools:** an agent can only use the tools you switch on for it.
-- **Checks:** every tool request is checked before anything runs.
-- **Approval:** installing updates always waits for you.
-- **Limits:** time, number of model calls, and a switch that blocks the internet.
-- **Record:** every model reply and tool call is saved, so you can see how an agent reached its answer.
-
-**Learn by watching:** **AI > Advanced > How it works** explains the loop, the harness and the message bus in plain words, and replays a real run from your own network.
-
-### Tajonaso, the optional offensive agent
-
-A sixth agent, **Tajonaso**, is for authorized security testing. It is wired to call out to an external offensive-security tool server (HexStrike AI) that you have to run and configure separately - Banana ships no exploitation code itself. Unlike the other agents, Tajonaso runs without a human-approval gate once started.
-
-It is switched off on a fresh install. It does nothing unless you enable AI Mode under Settings > AI, switch the agent on, point its tool server at an instance you control, and start it (AI > Agents). **Only ever point it at systems you own or are explicitly authorized to test.** If you don't want this capability in your install at all, delete the Tajonaso agent (AI > Agents) and don't configure a tool server for it.
+| **The agent team**<br>![Agent workflow](assets/screenshots/workflow.png) | **Every run, kept**<br>![Run history](assets/screenshots/runs.png) |
+| **What needs you**<br>![Overview](assets/screenshots/overview.png) | **What was found**<br>![Discovery](assets/screenshots/discovery.png) |
+| **Devices**<br>![Devices](assets/screenshots/devices.png) | **Network map**<br>![Network map](assets/screenshots/network-map.png) |
 
 ## Security
 
@@ -77,6 +96,12 @@ It is switched off on a fresh install. It does nothing unless you enable AI Mode
 - The web interface uses TLS 1.3 only, with elliptic-curve P-384 certificates and a hybrid post-quantum key exchange where the browser supports it.
 - Stored credentials are encrypted in a separate database and never shown again.
 - There is one administrator account.
+
+## Tajonaso, the optional offensive agent
+
+A sixth agent, **Tajonaso**, is for authorized security testing. It is wired to call out to an external offensive-security tool server (HexStrike AI) that you have to run and configure separately - Banana ships no exploitation code itself. Unlike the other agents, Tajonaso runs without a human-approval gate once started.
+
+It is switched off on a fresh install. It does nothing unless you enable AI Mode under Settings > AI, switch the agent on, point its tool server at an instance you control, and start it (AI > Agents). **Only ever point it at systems you own or are explicitly authorized to test.** If you don't want this capability in your install at all, delete the Tajonaso agent (AI > Agents) and don't configure a tool server for it.
 
 ## Running from source
 
