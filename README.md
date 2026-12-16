@@ -93,8 +93,6 @@ All data shown is invented.
 ## Security
 
 - Made for a trusted network. Do not expose it to the internet. It listens on this machine only, until you change `BANANA_HOST`.
-- The web interface uses TLS 1.3 only, with elliptic-curve P-384 certificates and a hybrid post-quantum key exchange where the browser supports it.
-- Stored credentials are encrypted in a separate database and never shown again.
 - There is one administrator account.
 
 ## Tajonaso, the optional offensive agent
