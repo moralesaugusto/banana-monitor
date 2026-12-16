@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import datetime
 import json
+import socket
 import ssl
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -192,6 +193,17 @@ def _forget_on_failure(arguments: dict[str, Any], type_key: str, name: str, erro
         credential_pool.forget_worked(name, type_key)
 
 
+def own_addresses(target_ips: list[str]) -> list[str]:
+    """The addresses the targets see Banana connect from. Connecting a UDP socket sends nothing; it only
+    makes the system choose the route."""
+    found = set()
+    for ip in target_ips:
+        with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect((ip, 9))
+            found.add(probe.getsockname()[0])
+    return sorted(found)
+
+
 async def list_inspect_targets(
     databases: Databases, arguments: dict[str, Any], agent_name: str | None = None
 ) -> Any:
@@ -241,6 +253,10 @@ async def list_inspect_targets(
         if (s.config or {}).get("url")
     ]
     return {
+        "banana": {
+            "addresses": await asyncio.to_thread(own_addresses, [str(t["ip"]) for t in targets if t["ip"]]),
+            "note": "This monitoring platform: its regular logins and connections are expected.",
+        },
         "integrations": targets,
         "web_services": web,
         "credential_pool": await credential_pool.pool_summary(databases, agent_name),
@@ -280,6 +296,9 @@ async def ssh_readonly(databases: Databases, arguments: dict[str, Any], agent_na
     except SshExecError as exc:
         _forget_on_failure(arguments, "generic_ssh", name, exc)
         raise AgentToolError(str(exc)) from exc
+    if command == "apt list --upgradable" and status == 0:
+        # The list is often cut short below, so a model cannot count it itself.
+        extra = {"pending_updates": sum("/" in line for line in stdout.splitlines()), **extra}
     return {
         "command": command,
         "exit_status": status,
@@ -313,6 +332,25 @@ async def winrm_readonly(
     }
 
 
+def _is_untrusted_certificate(exc: httpx.HTTPError) -> bool:
+    return "CERTIFICATE_VERIFY_FAILED" in str(exc)
+
+
+def _proxmox_error(exc: httpx.HTTPError) -> str:
+    """Says what Proxmox answered, so a missing permission is not mistaken for a broken host."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        answer = f"Proxmox answered {exc.response.status_code} {exc.response.reason_phrase}"
+        if exc.response.status_code in (401, 403):
+            return (
+                f"{answer}. The host works, but the stored API token may not read this path: do not retry, "
+                "and report a missing token permission (the PVEAuditor role is enough), not a host problem."
+            )
+        return answer
+    if _is_untrusted_certificate(exc):
+        return "Proxmox answers, but its TLS certificate is not trusted by the integration's settings"
+    return f"proxmox request failed: {type(exc).__name__}"
+
+
 async def proxmox_get(databases: Databases, arguments: dict[str, Any], agent_name: str | None = None) -> Any:
     try:
         path = check_proxmox_path(str(arguments.get("path") or ""))
@@ -336,7 +374,9 @@ async def proxmox_get(databases: Databases, arguments: dict[str, Any], agent_nam
         data = await client.get(path)
     except httpx.HTTPError as exc:
         _forget_on_failure(arguments, "proxmox", name, exc)
-        raise AgentToolError(f"proxmox request failed: {type(exc).__name__}") from exc
+        raise AgentToolError(_proxmox_error(exc)) from exc
+    if path.endswith("/apt/update") and isinstance(data, list):
+        extra = {"pending_updates": len(data), **extra}
     return {"path": path, "data": truncate(json.dumps(data, default=str)), **extra}
 
 
@@ -396,6 +436,14 @@ async def http_inspect(databases: Databases, arguments: dict[str, Any], agent_na
                     break
                 url = urljoin(url, response.headers.get("location", ""))
     except httpx.HTTPError as exc:
+        if _is_untrusted_certificate(exc):
+            return {
+                "service": service.name,
+                "redirects": chain,
+                "reachable": True,
+                "tls_error": f"{url} answers, but its certificate is not trusted, so the page was not read",
+                "tls": await _certificate(url),
+            }
         raise AgentToolError(
             f"request failed: {type(exc).__name__} for {url}. The same service will fail the same way: "
             "do not retry it, report it as unreachable over HTTP(S)."

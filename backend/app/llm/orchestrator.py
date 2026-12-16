@@ -18,6 +18,7 @@ agent as the tool result so it can adapt.
 import asyncio
 import datetime
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +29,7 @@ from app.background import spawn
 from app.db.session import Databases
 from app.domain.enums import EventSeverity
 from app.domain.models import AiAgentMemory, AiCustomTool, AiGuardrail, AiMessage, AiRun, Event, utcnow
+from app.llm import host_facts
 from app.llm.agent import DEFAULT_SYSTEM_PROMPT, Recorder, _active, _clip
 from app.llm.agent_tools import dispatch, effective_memory_limits, schemas_for
 from app.llm.agent_tools import save_report as _save_report_tool
@@ -47,6 +49,10 @@ from app.reports.run_report import collect_scopes, run_digest, save_run_reports
 logger = get_logger(__name__)
 
 LLM_TIMEOUT_SECONDS = 300.0
+MAX_REPLY_TOKENS = 8192
+"""Normal replies use a few hundred tokens. A local model sometimes keeps writing without end, and Ollama
+then answers nobody else until it stops: every waiting agent times out together."""
+REPLY_TOO_LONG = "Your last reply was cut off because it was too long. Answer briefly or call one tool."
 APPROVAL_TIMEOUT_SECONDS = 600.0
 MAX_RUN_SECONDS = 1800.0
 TOOL_CONCURRENCY = 4
@@ -112,6 +118,10 @@ class RunContext:
     decisions: dict[int, Decision] = field(default_factory=dict)
     waiters: dict[int, asyncio.Future[Decision]] = field(default_factory=dict)
     summaries: dict[str, str] = field(default_factory=dict)
+    facts: list[str] = field(default_factory=list)
+    """What Banana read from the hosts itself when the run started - see host_facts."""
+    conclusions: dict[str, list[str]] = field(default_factory=dict)
+    """What each inspector already answered in this run, after using tools - see _earlier_conclusions."""
     errors: list[str] = field(default_factory=list)
     recorded: int = 0
     entry_agent: str = ""
@@ -145,12 +155,20 @@ class RunContext:
     workers: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     stopped_agents: set[str] = field(default_factory=set)
     """Agents a human stopped during this run; they receive nothing until started again."""
-    ollama_gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    ollama_gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
     """Caps in-flight model calls to an Ollama host across every agent in this run - see
     AiModeSettings.ollama_max_concurrent_calls. Independent of TOOL_CONCURRENCY, which only bounds
     tool-call fan-out within one agent's turn."""
     openrouter_gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
     """Same cap for OpenRouter - see AiModeSettings.openrouter_max_concurrent_calls."""
+
+    @property
+    def report_reserve(self) -> float:
+        """Seconds at the end of the time limit kept for the reporter's analysis, so that a run which uses
+        up its time still says what to fix first."""
+        if self.dry_run or self.entry_agent == "reporter" or "reporter" not in self.agents:
+            return 0.0
+        return min(MAX_REPORT_RESERVE_SECONDS, self.max_seconds * 0.2)
 
     @property
     def deadline(self) -> datetime.datetime:
@@ -249,6 +267,7 @@ def start_agent(ctx: RunContext, name: str) -> None:
 
 
 AGENT_DEADLINE_SWEEP_SECONDS = 5.0
+MAX_REPORT_RESERVE_SECONDS = 300.0
 
 
 async def _agent_deadline_sweep(ctx: RunContext) -> None:
@@ -530,6 +549,32 @@ def _message_text(env: Envelope) -> str:
     return "\n".join(lines)
 
 
+MAX_CONCLUSION_CHARS = 1500
+
+
+def _known_facts(ctx: RunContext, cfg: AgentCfg) -> str:
+    if not ctx.facts or "record_finding" not in cfg.enabled_tools:
+        return ""
+    return (
+        "\n\nFacts Banana already read from the hosts and recorded. Use them as they are: do not check or "
+        "record them again, also not in other words. They are only a start: still do all your other checks "
+        "on these hosts.\n" + "\n".join(ctx.facts)
+    )
+
+
+def _earlier_conclusions(ctx: RunContext, cfg: AgentCfg) -> str:
+    """Every message starts a new conversation, so without this an inspector that is asked about a host
+    twice in one run does its whole check twice."""
+    earlier = ctx.conclusions.get(cfg.name)
+    if not earlier:
+        return ""
+    return (
+        "\n\nYou already answered earlier messages in this run. Those checks are done and their findings "
+        "saved: do not repeat them or record them again. Do only what this message still needs, and if "
+        "nothing is left, say so in one sentence. Your earlier answers:\n" + "\n---\n".join(earlier)
+    )
+
+
 async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
     """One bounded tool-calling loop in response to one message."""
     tools = {t["function"]["name"]: t for t in schemas_for(cfg.enabled_tools)}
@@ -542,10 +587,14 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
             + _team_context(cfg, ctx.agents)
             + memory,
         },
-        {"role": "user", "content": _message_text(env)},
+        {
+            "role": "user",
+            "content": _message_text(env) + _known_facts(ctx, cfg) + _earlier_conclusions(ctx, cfg),
+        },
     ]
     summary = INCOMPLETE_SUMMARY
     gate = asyncio.Semaphore(TOOL_CONCURRENCY)
+    cut_off = reminded = False
     for _ in range(cfg.max_iterations):
         await ctx.running.wait()
         started = time.monotonic()
@@ -567,6 +616,7 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
                     tools=list(tools.values()),
                     timeout=cfg.llm_timeout_seconds or ctx.llm_timeout_seconds,
                     temperature=cfg.temperature,
+                    max_tokens=MAX_REPLY_TOKENS,
                 )
         except LLMRequestError:
             if not cfg.fallback_provider:
@@ -590,6 +640,7 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
                     tools=list(tools.values()),
                     timeout=cfg.llm_timeout_seconds or ctx.llm_timeout_seconds,
                     temperature=cfg.temperature,
+                    max_tokens=MAX_REPLY_TOKENS,
                 )
         message = response["choices"][0]["message"]
         usage = response.get("usage") or {}
@@ -626,8 +677,21 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
             completion_tokens=completion_tokens,
         )
 
+        if not requested and response["choices"][0].get("finish_reason") == "length":
+            if cut_off:
+                raise LLMRequestError(f"the model's reply was cut off at {MAX_REPLY_TOKENS} tokens twice")
+            cut_off = True
+            messages.append({"role": "user", "content": REPLY_TOO_LONG})
+            continue
         if not requested:
             summary = message.get("content") or ""
+            claims_it_saved = (
+                ctx.capture_narrative and ctx.narrative is None and _written_analysis(summary) is None
+            )
+            if cfg.name == "reporter" and claims_it_saved and not reminded:
+                reminded = True
+                messages += [message, {"role": "user", "content": NOTHING_SAVED}]
+                continue
             break
         messages.append(message)
         ctx.set_state(cfg.name, "tool")
@@ -649,7 +713,11 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
                 }
             )
 
-    ctx.summaries.setdefault(cfg.name, summary)
+    if ctx.summaries.get(cfg.name, INCOMPLETE_SUMMARY) == INCOMPLETE_SUMMARY:
+        ctx.summaries[cfg.name] = summary  # a later complete answer replaces "stopped at the limit"
+    used_tools = any(m.get("role") == "tool" for m in messages)
+    if "record_finding" in cfg.enabled_tools and used_tools and summary and summary != INCOMPLETE_SUMMARY:
+        ctx.conclusions.setdefault(cfg.name, []).append(summary[:MAX_CONCLUSION_CHARS])
     topic = f"result.{cfg.name}"
     if summary and any(topic_matches(p, topic) for p in cfg.publishes):
         result_payload: dict[str, Any] = {"text": summary}
@@ -716,6 +784,22 @@ def _is_folded_into_run_report(ctx: RunContext, cfg: AgentCfg, env: Envelope) ->
     return cfg.name == "reporter" and ctx.entry_agent != "reporter" and env.topic.startswith("result.")
 
 
+MIN_ANALYSIS_CHARS = 200
+NOTHING_SAVED = (
+    "Nothing was saved: you did not call save_report. Call it now, with a title and the whole Markdown "
+    "analysis as content."
+)
+
+
+def _written_analysis(answer: str) -> str | None:
+    """A small model sometimes answers with the analysis instead of passing it to save_report, which is
+    fine, or only claims that it saved one, which is not."""
+    fenced = re.search(r"```markdown\n(.*)```", answer, re.DOTALL)
+    if fenced:
+        return fenced[1].strip()
+    return answer if len(answer) >= MIN_ANALYSIS_CHARS else None
+
+
 async def _write_run_reports(ctx: RunContext) -> None:
     """Asks the reporter for a short narrative (if it is in the run and enabled), then saves the per-network
     reports. Never raises: a failure here must not turn a finished run into an error."""
@@ -727,17 +811,26 @@ async def _write_run_reports(ctx: RunContext) -> None:
         if ctx.stop_reason:
             notes.append("The run was stopped before it finished, so some hosts may be incomplete.")
         reporter = ctx.agents.get("reporter")
-        if reporter is not None and not ctx.stop_reason:
+        if reporter is not None:
             ctx.capture_narrative = True
+            # An inspector may have answered about one host at a time, so its first answer is not enough.
+            said = ctx.summaries | {a: "\n".join(c) for a, c in ctx.conclusions.items()}
+            digest = run_digest(scopes, said)
+            if ctx.stop_reason:
+                digest += "\n\nThe run reached its time limit: say that some checks may be incomplete."
             await ctx.bus.publish(
-                ctx.run_id, "task.reporter", "human", {"text": run_digest(scopes, ctx.summaries)},
+                ctx.run_id, "task.reporter", "human", {"text": digest},
                 reply_to="result.reporter",
             )
-            remaining = max(30.0, (ctx.deadline - utcnow()).total_seconds())
+            remaining = (ctx.deadline - utcnow()).total_seconds()
             try:
                 await asyncio.wait_for(ctx.bus.wait_idle(ctx.run_id), remaining)
             except TimeoutError:
                 notes.append("The reporter did not finish its summary in time; the tables are complete.")
+            if ctx.narrative is None:
+                ctx.narrative = _written_analysis(ctx.summaries.get("reporter", ""))
+            if ctx.narrative is None:
+                notes.append("The reporter wrote no analysis; the tables are complete.")
         await save_run_reports(ctx.databases, ctx.run_id, scopes, ctx.narrative, notes)
     except Exception:  # noqa: BLE001 - reports are a by-product; the run itself already succeeded or failed
         logger.warning("ai_run_reports_failed", run_id=ctx.run_id, exc_info=True)
@@ -831,7 +924,7 @@ async def run_agent(databases: Databases, run_id: int) -> None:
             max_seconds=float(snapshot.get("max_run_seconds") or MAX_RUN_SECONDS),
             default_max_run_minutes=float(snapshot.get("default_max_run_minutes") or 0),
             llm_timeout_seconds=float(snapshot.get("llm_timeout_seconds") or LLM_TIMEOUT_SECONDS),
-            ollama_gate=asyncio.Semaphore(max(1, int(snapshot.get("ollama_max_concurrent_calls") or 2))),
+            ollama_gate=asyncio.Semaphore(max(1, int(snapshot.get("ollama_max_concurrent_calls") or 1))),
             openrouter_gate=asyncio.Semaphore(
                 max(1, int(snapshot.get("openrouter_max_concurrent_calls") or 4))
             ),
@@ -840,6 +933,11 @@ async def run_agent(databases: Databases, run_id: int) -> None:
         bus.open_run(run_id)
         bus.emit_run_event(run_id, "run")
         ctx.deadline_task = asyncio.create_task(_agent_deadline_sweep(ctx))
+        if not dry_run and any(
+            "record_finding" in a.enabled_tools and {"ssh_readonly", "proxmox_get"} & set(a.enabled_tools)
+            for a in agents.values()
+        ):
+            ctx.facts = await host_facts.collect(databases, ctx.recorder, run_id, targets)
         # Subscribe every agent before the first message is published, so none can be missed.
         for name in agents:
             start_agent(ctx, name)
@@ -859,9 +957,11 @@ async def run_agent(databases: Databases, run_id: int) -> None:
             reply_to=f"result.{entry}",
         )
         try:
-            await asyncio.wait_for(bus.wait_idle(run_id), ctx.max_seconds)
+            await asyncio.wait_for(bus.wait_idle(run_id), ctx.max_seconds - ctx.report_reserve)
         except TimeoutError:
             ctx.stop_reason = "time_limit"  # the budget ran out: stop automatically, keep what was found
+            for name in [n for n in ctx.workers if n != "reporter"]:
+                await stop_agent(ctx, name)
         if not dry_run and not ctx.stopped and ctx.entry_agent != "reporter":
             await _write_run_reports(ctx)
         if ctx.errors and error is None:

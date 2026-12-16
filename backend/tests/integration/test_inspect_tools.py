@@ -1,7 +1,10 @@
+import asyncio
 import json
+import ssl
 from collections.abc import AsyncIterator
 
 import asyncssh
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -15,6 +18,7 @@ from app.domain.models import Base as AppBase
 from app.domain.models import Device, Event, Integration, Service
 from app.integrations.generic_ssh import hostkey
 from app.llm import agent_tools
+from app.tls import ensure_self_signed_certificate
 
 SECRET = "-----SECRET-KEY-MATERIAL-----"
 SERVER_OUTPUT = {
@@ -406,6 +410,7 @@ async def test_proxmox_get_allows_only_read_paths(databases, monkeypatch):
         enabled=["proxmox_get"],
     )
     assert json.loads(ok["data"]) == {"uptime": 5} and seen == ["/nodes/pve1/status"]
+    assert "pending_updates" not in ok
     with pytest.raises(agent_tools.AgentToolError):
         await agent_tools.dispatch(
             databases,
@@ -445,3 +450,77 @@ async def test_http_inspect_tells_the_agent_not_to_retry_an_unreachable_service(
         await agent_tools.dispatch(
             databases, "http_inspect", {"service_id": service_id}, enabled=["http_inspect"]
         )
+
+
+async def test_proxmox_get_says_when_the_token_lacks_permission(databases, monkeypatch):
+    async with databases.credentials_session_factory() as session:
+        credential = await CredentialService(get_secret_box()).create(
+            session, "pve", CredentialType.API_TOKEN, {"token_secret": SECRET}
+        )
+    async with databases.app_session_factory() as session:
+        integration = Integration(
+            integration_type="proxmox",
+            name="pve",
+            config={"host": "10.0.0.2", "token_id": "a@pve!t"},
+            credential_id=credential.id,
+        )
+        session.add(integration)
+        await session.commit()
+
+    async def forbidden(self, path):
+        request = httpx.Request("GET", f"https://10.0.0.2:8006/api2/json{path}")
+        httpx.Response(403, request=request).raise_for_status()
+
+    monkeypatch.setattr("app.integrations.proxmox.client.ProxmoxClient.get", forbidden)
+    with pytest.raises(agent_tools.AgentToolError, match="403.*missing token permission") as error:
+        await agent_tools.dispatch(
+            databases,
+            "proxmox_get",
+            {"integration_id": integration.id, "path": "/nodes/pve1/status"},
+            enabled=["proxmox_get"],
+        )
+    assert SECRET not in str(error.value)
+
+
+async def test_http_inspect_reports_an_untrusted_certificate_as_reachable(databases, tmp_path):
+    cert, key = ensure_self_signed_certificate(tmp_path)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0, ssl=context)
+    url = f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}/"
+    async with databases.app_session_factory() as session:
+        service = Service(name="web", service_type=ServiceType.HTTP, config={"url": url})
+        session.add(service)
+        await session.commit()
+        service_id = service.id
+
+    async with server:
+        result = await agent_tools.dispatch(
+            databases, "http_inspect", {"service_id": service_id}, enabled=["http_inspect"]
+        )
+    assert result["reachable"] is True and "not trusted" in result["tls_error"]
+    assert result["tls"]["self_signed"] is True
+
+
+async def test_a_cut_off_update_list_still_carries_the_exact_count(databases, ssh_server, monkeypatch):
+    server, key = ssh_server
+    integration_id = await _add_ssh_integration(databases, server.get_port(), key)
+    packages = "".join(f"package-{n}/stable 2.0 amd64 [upgradable from: 1.0]\n" for n in range(400))
+    monkeypatch.setitem(SERVER_OUTPUT, "apt list --upgradable", "Listing...\n" + packages)
+    result = await agent_tools.dispatch(
+        databases,
+        "ssh_readonly",
+        {"integration_id": integration_id, "command": "apt list --upgradable"},
+        enabled=["ssh_readonly"],
+    )
+    assert "package-399/" not in result["stdout"]
+    assert result["pending_updates"] == 400
+
+
+async def test_agents_are_told_which_address_is_bananas_own(databases, ssh_server):
+    server, key = ssh_server
+    await _add_ssh_integration(databases, server.get_port(), key)
+    listed = await agent_tools.dispatch(
+        databases, "list_inspect_targets", {}, enabled=["list_inspect_targets"]
+    )
+    assert listed["banana"]["addresses"] == ["127.0.0.1"]

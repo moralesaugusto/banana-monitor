@@ -1498,3 +1498,18 @@ async def test_memory_context_uses_an_agents_own_inject_override(databases) -> N
     context = await _memory_context(databases, "bellaco")
     assert "a note muc" in context  # the agent's own tight override (10) wins over the global default (2000)
     assert "longer than ten characters" not in context
+
+
+async def test_run_nmap_does_not_pass_on_a_port_numbers_usual_name_as_the_service(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = "7000/tcp open  http  Uvicorn\n7001/tcp open  afs3-callback?\n443/tcp  open  ssl/https?\n"
+
+    async def fake_run(args: list[str], timeout: float, stdin: bytes | None = None) -> dict:
+        return {"exit_code": 0, "output": lines}
+
+    monkeypatch.setattr(agent_tools, "_run", fake_run)
+    detected = await agent_tools.run_nmap(databases, {"target": "127.0.0.1", "flags": ["-sT", "-sV"]})
+    assert detected["output"] == lines.replace("afs3-callback?", "unknown")
+    plain = await agent_tools.run_nmap(databases, {"target": "127.0.0.1", "flags": ["-sT"]})
+    assert "does not show what is running" in " ".join(plain["output"].split())

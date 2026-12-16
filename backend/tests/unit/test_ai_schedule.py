@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 
 import pytest
 from sqlalchemy import select
@@ -12,10 +13,10 @@ from app.domain.bootstrap import (
     ensure_default_discovery_settings,
 )
 from app.domain.enums import DeviceType, HealthStatus
-from app.domain.models import AiRun, Base, Device, Network, Site, utcnow
+from app.domain.models import AiRun, Base, Device, Network, Report, Site, utcnow
 from app.llm import schedule
 from app.llm.agent import create_run
-from app.llm.orchestrator import get_context, run_agent
+from app.llm.orchestrator import MAX_REPLY_TOKENS, REPLY_TOO_LONG, get_context, run_agent
 
 
 @pytest.fixture
@@ -389,3 +390,150 @@ async def test_interval_counts_from_when_the_last_scheduled_run_finished(
         await session.commit()
     await schedule.run_ai_schedule(databases)
     assert len(started) == 2
+
+
+async def test_a_run_that_hits_its_time_limit_still_gets_the_reporters_analysis(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _assign_all_devices_to_a_network(databases)
+    asked: list[str] = []
+
+    async def fake(**kwargs: object) -> dict:
+        messages = kwargs["messages"]
+        if "agent 'reporter'" not in messages[0]["content"]:  # type: ignore[index]
+            await asyncio.sleep(30)
+        if messages[-1]["role"] == "tool":  # type: ignore[index]
+            return {"choices": [{"message": {"role": "assistant", "content": "Saved."}}]}
+        asked.append(str(messages[-1]["content"]))  # type: ignore[index]
+        arguments = json.dumps({"title": "Analysis", "content": "Patch d1 first."})
+        call = {"id": "1", "type": "function", "function": {"name": "save_report", "arguments": arguments}}
+        return {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    run_id = await create_run(databases, ["10.0.0.1"], False)
+    async with databases.app_session_factory() as session:
+        run = await session.get(AiRun, run_id)
+        run.settings_snapshot = {**run.settings_snapshot, "max_run_seconds": 5}
+        await session.commit()
+
+    await asyncio.wait_for(run_agent(databases, run_id), 10)
+
+    async with databases.app_session_factory() as session:
+        run = await session.get(AiRun, run_id)
+        reports = list(await session.scalars(select(Report)))
+    assert run.stop_reason == "time_limit"
+    assert len(asked) == 1 and "some checks may be incomplete" in asked[0]
+    assert "Patch d1 first." in reports[-1].content
+
+
+async def test_the_reporters_written_answer_is_used_when_it_skips_save_report(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _assign_all_devices_to_a_network(databases)
+
+    async def fake(**kwargs: object) -> dict:
+        reporter = "agent 'reporter'" in kwargs["messages"][0]["content"]  # type: ignore[index]
+        content = "**Title:** T\n```markdown\nPatch d1 first.\n```" if reporter else "Nothing found."
+        return {"choices": [{"message": {"role": "assistant", "content": content}}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    run_id = await create_run(databases, ["10.0.0.1"], False)
+    await asyncio.wait_for(run_agent(databases, run_id), 10)
+
+    async with databases.app_session_factory() as session:
+        reports = list(await session.scalars(select(Report)))
+    assert "Patch d1 first." in reports[-1].content
+    assert "```" not in reports[-1].content
+
+
+async def test_an_inspector_sees_what_it_already_concluded_in_the_same_run(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's task and the discoverer's result both reach the investigator in one run."""
+    await _assign_all_devices_to_a_network(databases)
+    asked: list[str] = []
+
+    def tool_call(name: str, arguments: str) -> dict:
+        call = {"id": "1", "type": "function", "function": {"name": name, "arguments": arguments}}
+        return {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}
+
+    async def fake(**kwargs: object) -> dict:
+        messages = kwargs["messages"]
+        system, last = messages[0]["content"], messages[-1]  # type: ignore[index]
+        if "agent 'sinverguenza'" in system:
+            if last["role"] == "tool":
+                return {"choices": [{"message": {"role": "assistant", "content": "d1 is clean."}}]}
+            asked.append(str(last["content"]))
+            return tool_call("list_inspect_targets", "{}")
+        if "agent 'discoverer'" in system and last["role"] != "tool":
+            ports = json.dumps({"ip": "10.0.0.1", "ports": [22]})
+            return tool_call("report_open_ports", ports)
+        return {"choices": [{"message": {"role": "assistant", "content": "Done."}}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    run_id = await create_run(databases, ["10.0.0.1"], False)
+    await asyncio.wait_for(run_agent(databases, run_id), 10)
+
+    assert len(asked) == 2  # one result from the discoverer, one from the reviewer
+    assert "already answered" not in asked[0]
+    assert "d1 is clean." in asked[1] and "do not repeat them" in asked[1]
+
+
+@pytest.mark.parametrize(("cut_replies", "status"), [(1, "done"), (2, "error")])
+async def test_an_endless_reply_is_cut_off_and_asked_again_once(
+    databases, monkeypatch: pytest.MonkeyPatch, cut_replies: int, status: str
+) -> None:
+    await _assign_all_devices_to_a_network(databases)
+    asked: list[str] = []
+
+    async def fake(**kwargs: object) -> dict:
+        assert kwargs["max_tokens"] == MAX_REPLY_TOKENS
+        messages = kwargs["messages"]
+        message = {"role": "assistant", "content": "Done."}
+        if "agent 'discoverer'" in messages[0]["content"]:  # type: ignore[index]
+            asked.append(messages[-1]["content"])  # type: ignore[index]
+            if len(asked) <= cut_replies:
+                return {"choices": [{"message": {**message, "content": ""}, "finish_reason": "length"}]}
+        return {"choices": [{"message": message, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    run_id = await create_run(databases, ["10.0.0.1"], False)
+    await asyncio.wait_for(run_agent(databases, run_id), 10)
+
+    async with databases.app_session_factory() as session:
+        run = await session.get(AiRun, run_id)
+    assert len(asked) == 2 and asked[1] == REPLY_TOO_LONG
+    assert run.status == status
+
+
+@pytest.mark.parametrize("saves_when_told", [True, False])
+async def test_a_reporter_that_only_claims_it_saved_is_told_so(
+    databases, monkeypatch: pytest.MonkeyPatch, saves_when_told: bool
+) -> None:
+    await _assign_all_devices_to_a_network(databases)
+    claim = {"role": "assistant", "content": "**Report saved successfully.**"}
+    told: list[str] = []
+
+    async def fake(**kwargs: object) -> dict:
+        messages = kwargs["messages"]
+        if "agent 'reporter'" in messages[0]["content"] and "Nothing was saved" in str(  # type: ignore[index]
+            messages[-1]["content"]  # type: ignore[index]
+        ):
+            told.append("told")
+            if saves_when_told:
+                arguments = json.dumps({"title": "Analysis", "content": "Patch d1 first."})
+                function = {"name": "save_report", "arguments": arguments}
+                call = {"id": "1", "type": "function", "function": function}
+                message = {"role": "assistant", "content": None, "tool_calls": [call]}
+                return {"choices": [{"message": message}]}
+        return {"choices": [{"message": claim}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    run_id = await create_run(databases, ["10.0.0.1"], False)
+    await asyncio.wait_for(run_agent(databases, run_id), 10)
+
+    async with databases.app_session_factory() as session:
+        content = list(await session.scalars(select(Report)))[-1].content
+    assert told == ["told"] and "saved successfully" not in content
+    assert ("Patch d1 first." in content) is saves_when_told
+    assert ("wrote no analysis" in content) is not saves_when_told

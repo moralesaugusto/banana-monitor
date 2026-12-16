@@ -26,7 +26,18 @@ MAX_FINDINGS_PER_DEVICE = 30
 
 def _findings_by_ip(rows: list[HostFinding], agent_labels: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
     """The newest record per (host, kind, title), worst severity first. A finding is not dropped when a
-    later run does not repeat it: the report shows when it was last observed instead."""
+    later run does not repeat it: the report shows when it was last observed instead. The exceptions are the
+    OS, the update count and what Banana read itself: there only the latest run that looked counts, so an
+    old count or a solved problem does not stay next to the current one."""
+    latest: dict[tuple[str, str], int | None] = {}
+    for row in sorted(rows, key=lambda r: r.observed_at):
+        latest[(row.ip, row.kind)] = latest[(row.ip, row.source)] = row.run_id
+    rows = [
+        r
+        for r in rows
+        if (r.kind not in ("os", "patch") or latest[(r.ip, r.kind)] == r.run_id)
+        and (r.source != "banana" or latest[(r.ip, r.source)] == r.run_id)
+    ]
     newest: dict[tuple[str, str, str], HostFinding] = {}
     for row in sorted(rows, key=lambda r: r.observed_at):
         newest[(row.ip, row.kind, row.title)] = row
@@ -67,7 +78,7 @@ async def build_snapshot(databases: Databases) -> dict[str, Any]:
         )
 
         agents = await session.execute(select(AiAgent.name, AiAgent.display_name))
-        labels = {name: label for name, label in agents.all() if label}
+        labels = {"banana": "Banana"} | {name: label for name, label in agents.all() if label}
         findings = _findings_by_ip(list(await session.scalars(select(HostFinding))), labels)
         by_device: dict[int | None, list[Service]] = {}
         for service in services:

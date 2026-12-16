@@ -1,6 +1,6 @@
 [project]
 name = "banana"
-version = "1.8.2"
+version = "1.8.3"
 description = "Internal infrastructure monitoring platform"
 requires-python = ">=3.12"
 dependencies = [

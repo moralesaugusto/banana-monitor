@@ -92,11 +92,10 @@ def _coverage(devices: list[dict[str, Any]], notes: list[str]) -> list[str]:
     missing = _unassessed(devices)
     lines = ["", "## Coverage", ""]
     lines.append(
-        f"{len(devices) - len(missing)} of {len(devices)} hosts have OS, patch or other data recorded "
-        "by an agent."
+        f"{len(devices) - len(missing)} of {len(devices)} hosts have OS, patch or other data recorded."
     )
     if missing:
-        lines += ["", "Not assessed (no agent recorded anything; this is not the same as clean):", ""]
+        lines += ["", "Not assessed (nothing was recorded; this is not the same as clean):", ""]
         lines += [f"- {d['name']} ({_cell(d['ip'])}), {d['status']}" for d in missing]
     lines += [f"- {note}" for note in notes]
     return lines
@@ -171,7 +170,10 @@ def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
     for scope in scopes:
         devices = scope.snapshot["devices"]
         dc = scope.snapshot["device_counts"]
-        out.append(f"\nNetwork {scope.name}: {len(devices)} hosts ({dc['up']} up, {dc['down']} down).")
+        out.append(
+            f"\nNetwork {scope.name}: {len(devices)} hosts ({dc['up']} up, {dc['down']} down, "
+            f"{dc['unknown']} not monitored yet, which does not mean down)."
+        )
         serious = sorted(
             ((f, d) for d in devices for f in d["findings"] if f["severity"] != "info"),
             key=lambda r: SEVERITY_RANK.get(r[0]["severity"], 9),
@@ -183,7 +185,7 @@ def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
         if missing:
             out.append("- not assessed: " + ", ".join(d["name"] for d in missing[:20]))
     for agent, summary in summaries.items():
-        out.append(f"\n{agent} said: {summary[:600]}")
+        out.append(f"\n{agent} said: {summary[:1500]}")
     return "\n".join(out)
 
 

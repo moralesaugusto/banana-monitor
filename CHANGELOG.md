@@ -2,6 +2,15 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.3] - 2026-12-16
+
+- Security: agents can no longer open files named after a password, secret or token, or `.env` files.
+- Banana reads the operating system, pending updates and SSH root password login itself, so a model cannot invent or forget them.
+- The inspectors do a full check on every run, also when the scan finds nothing wrong.
+- Local models: one request at a time by default, and endless replies are cut off. Existing installations keep their setting.
+- A run that reaches its time limit still gets its analysis.
+- Fixed: Banana's own logins are no longer reported as an attack, and a host that could not be checked is no longer called healthy.
+
 ## [1.8.2] - 2026-12-16
 
 - `python3 banana.py` offers to download `uv` when it is missing. It asks first.

@@ -526,7 +526,7 @@ async def test_llm_concurrency_caps_are_tunable_bounded_and_snapshotted(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     defaults = (await client.get("/api/ai-mode/settings")).json()
-    assert defaults["ollama_max_concurrent_calls"] == 2
+    assert defaults["ollama_max_concurrent_calls"] == 1
     assert defaults["openrouter_max_concurrent_calls"] == 4
 
     updated = await client.put(

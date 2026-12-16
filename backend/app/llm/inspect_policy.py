@@ -20,6 +20,24 @@ _SECRET_PATHS = re.compile(
     r"|^/proc/[^/]+/(environ|mem)$"
     r"|\.(pem|key|p12|pfx|kdbx)$|master\.key|credentials\.db)"
 )
+_SECRET_NAMES = re.compile(
+    r"(^|/)[^/]*(password|secret|credential|token|htpasswd)|(^|/)\.(env|netrc|pgpass|my\.cnf)", re.IGNORECASE
+)
+"""Files and folders named after what they hold, such as an application's initial admin password."""
+_TEXT_SEARCH = {"grep", "zgrep", "journalctl"}
+_SOURCE_CODE = re.compile(
+    r"\.(py|js|mjs|cjs|ts|tsx|jsx|php|rb|go|java|rs|c|cc|cpp|h|cs)$"
+    r"|(^|[\\/])(site-packages|node_modules|\.?venv)[\\/]",
+    re.IGNORECASE,
+)
+"""Reading an application's code costs many model calls and says little about a compromise. Listing and
+hashing such files stays allowed, and so does reading them in a temporary folder, where malware hides."""
+_READS_CONTENT = {"cat", "head", "tail", "strings", "zcat", "grep", "zgrep"}
+_TEMPORARY = re.compile(r"^(/tmp/|/var/tmp/|/dev/shm/)|\\Temp\\", re.IGNORECASE)
+_SOURCE_CODE_REFUSED = (
+    "is application source code, which is not needed: use its process, package and open ports, "
+    "or its hash if you suspect the file"
+)
 _SAFE_RECURSIVE_ROOTS = ("/var/log", "/tmp", "/var/spool/cron", "/etc/cron")
 _RECURSIVE = {"-r", "-R", "--recursive", "--dereference-recursive"}
 
@@ -115,6 +133,16 @@ def _check_paths(tokens: list[str]) -> None:
             raise PolicyError("'..' is not allowed in paths")
         if _SECRET_PATHS.search(token) or _SECRET_PATHS.search(value):
             raise PolicyError(f"{token!r} names a file that may hold secrets")
+        # "password" as a search word is fine (failed logins); as a path it is not.
+        if (tokens[0] not in _TEXT_SEARCH or "/" in value) and _SECRET_NAMES.search(value):
+            raise PolicyError(f"{token!r} may hold a password or other secret: do not look for another way")
+        if (
+            tokens[0] in _READS_CONTENT
+            and (tokens[0] not in _TEXT_SEARCH or "/" in value)
+            and _SOURCE_CODE.search(value)
+            and not _TEMPORARY.search(value)
+        ):
+            raise PolicyError(f"{token!r} {_SOURCE_CODE_REFUSED}")
 
 
 def _check_subcommand(program: str, args: list[str]) -> None:
@@ -218,7 +246,7 @@ _WINDOWS_DENIED_PARAMS = re.compile(
 )
 _WINDOWS_SECRET_PATHS = re.compile(
     r"(\\config\\(SAM|SECURITY|SYSTEM|SOFTWARE)|ntds|\\\.ssh\\|\.(pem|key|p12|pfx|kdbx)$|"
-    r"HKLM:?\\SAM|HKLM:?\\SECURITY|Credentials|master\.key|credentials\.db)",
+    r"HKLM:?\\SAM|HKLM:?\\SECURITY|Credentials|master\.key|credentials\.db|password|secret|\\\.env)",
     re.IGNORECASE,
 )
 WINDOWS_OUTPUT_SUFFIX = " | Out-String -Width 200"
@@ -237,6 +265,8 @@ def check_windows(command: str) -> str:
             raise PolicyError(f"parameter {arg} is not allowed")
         if _WINDOWS_SECRET_PATHS.search(arg):
             raise PolicyError(f"{arg!r} names something that may hold secrets")
+        if cmdlet == "Get-Content" and _SOURCE_CODE.search(arg) and not _TEMPORARY.search(arg):
+            raise PolicyError(f"{arg!r} {_SOURCE_CODE_REFUSED}")
         if ".." in re.split(r"[\\/]", arg):
             raise PolicyError("'..' is not allowed in paths")
     return " ".join(tokens)

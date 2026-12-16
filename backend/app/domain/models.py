@@ -431,7 +431,7 @@ class AiModeSettings(Base, TimestampMixin):
     On: an unseen key is trusted on first use, so a password goes out before the host is verified."""
     cred_pool_for_updates: Mapped[bool] = mapped_column(default=False)
     """Safeguard: off keeps apply_updates to host-bound or explicitly selected credentials."""
-    ollama_max_concurrent_calls: Mapped[int] = mapped_column(default=2)
+    ollama_max_concurrent_calls: Mapped[int] = mapped_column(default=1)
     """Caps in-flight model calls to an Ollama host across every agent in a run at once - a single
     consumer GPU serializes requests anyway, and more in-flight calls just means longer waits per call
     and a higher chance of a hang under load."""

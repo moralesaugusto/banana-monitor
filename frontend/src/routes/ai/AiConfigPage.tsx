@@ -304,7 +304,8 @@ function GeneralTab({ initial, update }: { initial: AiModeSettings; update: Retu
             />
             <span className="text-xs text-fg-muted">
               How many agents may have a model call in flight to an Ollama host at once. A single consumer
-              GPU serializes requests anyway; raising this just means longer per-call waits.
+              GPU shares its power between requests, and several at once made Ollama hang in our tests. Keep 1
+              unless your server handles parallel requests well.
             </span>
           </label>
           <label className="flex flex-col gap-1">

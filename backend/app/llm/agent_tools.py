@@ -40,6 +40,7 @@ from app.domain.models import (
     utcnow,
 )
 from app.knowledge import service as knowledge_service
+from app.llm import host_facts
 from app.llm.inspect_tools import HANDLERS as _INSPECT_HANDLERS
 from app.llm.inspect_tools import INSPECT_TOOL_NAMES, MUTATING_TOOLS
 from app.llm.inspect_tools import SCHEMAS as _INSPECT_SCHEMAS
@@ -212,7 +213,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "enum": list(FINDING_SEVERITIES),
                         "description": "info for plain facts such as the OS version",
                     },
-                    "title": {"type": "string", "description": "short, such as 'Debian 12.5'"},
+                    "title": {"type": "string", "description": "short: the fact, copied from tool output"},
                     "detail": {"type": "string", "description": "evidence and what to do, a sentence or two"},
                 },
                 "required": ["ip", "kind", "title"],
@@ -457,6 +458,16 @@ async def run_nmap(databases: Databases, arguments: dict[str, Any]) -> Any:
     ip, _, in_scope = await _validate_target(databases, str(arguments.get("target", "")))
     argv = nmap_argv(ip, arguments)
     result = await _run(argv, NMAP_TIMEOUT_SECONDS)
+    if "-sV" in argv:
+        # "afs3-callback?" is the port's registered name, not something nmap saw answering there.
+        result["output"] = re.sub(
+            r"^(\d+/(?:tcp|udp)\s+open\s+)(?!ssl/)\S+\?", r"\1unknown", str(result.get("output")), flags=re.M
+        )
+    elif re.search(r"^\d+/(tcp|udp)\s+open\s", str(result.get("output")), re.M):
+        result["output"] += (
+            "\nNOTE: without -sV the SERVICE column only repeats the usual name for that port number. It "
+            "does not show what is running: report the port numbers, not these names."
+        )
     if "due to host timeout" in str(result.get("output")):
         result["output"] += (
             "\nNOTE: nmap gave up on this host, so this says nothing about which ports are open. "
@@ -589,8 +600,22 @@ async def record_finding(
     if not title:
         raise AgentToolError("title is required")
     detail = str(arguments.get("detail") or "").strip()[:2000]
+    if kind == "incident" and (own := host_facts.only_about_banana(ip, f"{title} {detail}")):
+        return {"recorded": False, "note": f"{own} is Banana itself: its logins and checks are expected"}
     async with databases.app_session_factory() as session:
         device_id = await session.scalar(select(Device.id).where(Device.primary_ip == ip).limit(1))
+        root_login = host_facts.repeats_root_login(kind, title)
+        if (kind in host_facts.EXACT_KINDS or root_login) and run_id is not None:
+            exact = await session.scalar(
+                select(HostFinding.title).where(
+                    HostFinding.ip == ip,
+                    HostFinding.run_id == run_id,
+                    HostFinding.source == host_facts.SOURCE,
+                    HostFinding.title == host_facts.ROOT_LOGIN if root_login else HostFinding.kind == kind,
+                )
+            )
+            if exact:
+                return {"recorded": False, "note": f"Banana already read this from the host: {exact}"}
         existing = await session.scalar(
             select(HostFinding).where(
                 HostFinding.ip == ip,

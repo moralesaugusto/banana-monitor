@@ -67,6 +67,12 @@ LINUX_BAD = [
     "cat /proc/self/environ",
     "cat /proc/1/environ",
     "cat /opt/banana/backend/secrets/master.key",
+    "cat /var/lib/app/initial-admin-password",
+    "cat initial_password.txt",
+    "tail /opt/app/.env",
+    "grep DB /opt/app/.env",
+    "ls -l /run/secrets/db",
+    "strings /etc/app/API_TOKEN",
     "cat /var/log/../../etc/shadow",
     "cat --file=/etc/shadow",
     "find / -exec id ;",
@@ -205,3 +211,53 @@ def test_proxmox_allows_read_paths(path):
 def test_proxmox_refuses_everything_else(path):
     with pytest.raises(PolicyError):
         check_proxmox_path(path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "getent passwd",
+        "cat /etc/passwd",
+        "grep -i password /var/log/auth.log",
+        "grep PasswordAuthentication /etc/ssh/sshd_config",
+    ],
+)
+def test_searching_logs_and_listing_accounts_still_work(command) -> None:
+    assert check_linux(command) == command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat /opt/app/src/app/main.py",
+        "head -n 200 /opt/app/server.js",
+        "grep -n 7001 /opt/app/src/app/config.py",
+        "cat /opt/app/.venv/bin/app",
+        "cat /opt/app/.venv/lib/python3.13/site-packages/app.pth",
+        "strings main.go",
+    ],
+)
+def test_application_source_code_is_not_read(command) -> None:
+    with pytest.raises(PolicyError, match="application source code"):
+        check_linux(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat /tmp/dropper.py",
+        "sha256sum /opt/app/src/app/main.py",
+        "ls -la /opt/app/.venv/bin",
+        "grep main.py /var/log/syslog",
+        "cat /etc/cron.daily/backup.sh",
+    ],
+)
+def test_suspicious_files_can_still_be_investigated(command) -> None:
+    assert check_linux(command) == command
+
+
+def test_windows_source_code_is_not_read_outside_temp() -> None:
+    with pytest.raises(PolicyError, match="application source code"):
+        check_windows("Get-Content C:\\app\\server.js")
+    check_windows("Get-Content C:\\Windows\\Temp\\dropper.js")
+    check_windows("Get-FileHash C:\\app\\server.js")

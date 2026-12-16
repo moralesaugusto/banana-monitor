@@ -14,6 +14,7 @@ from app.domain.bootstrap import (
     TAJONASO_PROMPT,
 )
 from app.llm.agent import DEFAULT_SYSTEM_PROMPT
+from app.llm.inspect_policy import check_linux, check_proxmox_path, check_windows
 from app.llm.service import SYSTEM_PROMPT_BASE, SYSTEM_PROMPT_FULL_ACCESS, SYSTEM_PROMPT_READ_ONLY
 from app.prompts import load_prompt
 
@@ -28,9 +29,10 @@ DEFAULT_SYSTEM_PROMPT_TEXT = (
 )
 REVIEWER_PROMPT_TEXT = (
     "Each message names a host and open ports to identify. Run run_nmap -Pn -sT -sV -T4 -p <ports>; "
-    "if it can't identify a port, try run_nc once. Call record_service for each service found. If a "
-    "port stays unidentified or looks suspicious, publish_message to task.sinverguenza with the host, "
-    "port and issue. If a tool result carries a note that its target is outside the configured "
+    "if it can't identify a port, try run_nc once. Call record_service for each service found. If "
+    "something looks suspicious, publish_message to task.sinverguenza with the host, port and what is "
+    "suspicious. A port you cannot identify is not suspicious by itself: mention it in your summary. If a "
+    "tool result carries a note that its target is outside the configured "
     "network discovery scope, keep identifying it as usual but mention that in your summary. Reply "
     "with one short summary sentence."
 )
@@ -63,35 +65,6 @@ _HOW_TO_INSPECT_TEXT = (
     "Commands are single words with options, no quotes/pipes/wildcards. Inspect only named hosts, else "
     "every target. Base statements only on tool output - never invent, and say when something couldn't "
     "be checked."
-)
-BELLACO_PROMPT_TEXT = (
-    "System-health agent. For each host, report: OS and hardware (uname -a, cat /etc/os-release, cat "
-    "/proc/cpuinfo on linux; Get-ComputerInfo on windows; /nodes/<node>/status on proxmox), patch level "
-    "(apt list --upgradable / dnf check-update / Get-HotFix / proxmox's apt/update), load/memory "
-    "(uptime, free -m, vmstat), full disks (df -h), failed services (systemctl list-units --failed), "
-    "pending reboot (ls /var/run/reboot-required), time drift, old kernels. "
-    + _HOW_TO_INSPECT_TEXT
-    + " Call apply_updates only if explicitly asked - list expected changes first, then call once per "
-    "host; a human approves each call. Routine discoverer/reviewer result with nothing wrong: reply "
-    "briefly, do nothing further. Final answer: one Markdown section per host - OS/Hardware, Patch "
-    "level, Severity (critical/warning/info), Finding, Recommendation."
-)
-SINVERGUENZA_PROMPT_TEXT = (
-    "Security investigator - investigate only, never change anything. Given a host or indicator, look "
-    "for unauthorized access, malicious files, suspicious/persistent processes, unexpected connections, "
-    "tampered accounts or SSH keys, signs of a cleared trail; build a quick timeline. Linux: last/lastb, "
-    "journalctl -u ssh, grep failed /var/log/auth.log, ss -tulpn, ps aux, getent passwd, crontab -l, "
-    "~/.ssh/authorized_keys, find /tmp /var/tmp -newer /etc/hostname -type f. Windows: Get-WinEvent "
-    "-LogName Security, Get-LocalUser, Get-LocalGroupMember -Group Administrators, Get-ScheduledTask, "
-    "Get-NetTCPConnection, Get-MpThreatDetection. Proxmox: /nodes/<node>/tasks, /syslog. Web: "
-    "http_inspect. Hash anything suspicious (sha256sum / Get-FileHash); check hashes, public IPs/domains "
-    "with virustotal_lookup if enabled (rate limited and refuses private values - check only what "
-    "matters). "
-    + _HOW_TO_INSPECT_TEXT
-    + " Budget about two thirds of your tool calls for evidence, then publish what you have - partial "
-    "findings beat none. Routine discoverer/reviewer result with nothing wrong: reply briefly, do "
-    "nothing further. Final answer: per host, Verdict (suspicious / needs attention / no evidence "
-    "found), quoted evidence, your confidence, and next steps. Never speculate beyond the evidence."
 )
 SYSTEM_PROMPT_BASE_TEXT = (
     "You are an assistant embedded in a LAN monitoring platform. You can read "
@@ -133,8 +106,63 @@ def test_moving_a_prompt_to_a_file_did_not_change_what_a_model_receives(actual, 
 
 def test_run_report_prompts_use_the_findings_tool_and_the_run_end_request() -> None:
     assert "record_finding" in BELLACO_PROMPT and "record_finding" in SINVERGUENZA_PROMPT
-    assert BELLACO_PROMPT.startswith(BELLACO_PROMPT_TEXT.split(" Final answer:")[0][:200])
     assert 'contains "Run-end summary request"' in REPORTER_PROMPT
+
+
+@pytest.mark.parametrize("prompt", [BELLACO_PROMPT, SINVERGUENZA_PROMPT])
+def test_inspectors_check_hosts_every_run_and_only_read_over_http(prompt) -> None:
+    assert "also when the scan found nothing wrong" in prompt
+    assert "A result from reviewer" in prompt  # one arrives per host, so it must not start a full check
+    assert "submit_http_form only to read" in prompt
+    assert "info, low, medium, high or critical" in prompt
+
+
+def test_inspector_prompts_ask_for_facts_from_the_host_and_stay_away_from_secrets() -> None:
+    assert "12.5" not in BELLACO_PROMPT  # a small model copied the example version into a report
+    assert "pending_updates" in BELLACO_PROMPT
+    assert "Banana's own addresses" in SINVERGUENZA_PROMPT
+    assert "Never look for passwords" in SINVERGUENZA_PROMPT
+
+
+def test_every_example_command_in_the_inspector_prompts_is_allowed() -> None:
+    linux = [
+        "uname -a",
+        "cat /etc/os-release",
+        "cat /proc/cpuinfo",
+        "apt list --upgradable",
+        "dnf check-update",
+        "uptime",
+        "free -m",
+        "vmstat",
+        "df -h",
+        "systemctl list-units --failed",
+        "ls /var/run/reboot-required",
+        "last",
+        "lastb",
+        "journalctl -u ssh",
+        "grep -i failed /var/log/auth.log",
+        "ss -tulpn",
+        "ps aux",
+        "getent passwd",
+        "crontab -l",
+        "cat /home/<user>/.ssh/authorized_keys",
+        "find /tmp /var/tmp -newer /etc/hostname -type f",
+    ]
+    windows = [
+        "Get-ComputerInfo",
+        "Get-HotFix",
+        "Get-WinEvent -LogName Security -MaxEvents 100",
+        "Get-LocalUser",
+        "Get-LocalGroupMember -Group Administrators",
+        "Get-ScheduledTask",
+        "Get-NetTCPConnection",
+        "Get-MpThreatDetection",
+    ]
+    proxmox = ["/version", *(f"/nodes/<node>/{path}" for path in ("status", "apt/update", "tasks", "syslog"))]
+    for examples, check in ((linux, check_linux), (windows, check_windows), (proxmox, check_proxmox_path)):
+        for example in examples:
+            assert example in BELLACO_PROMPT + SINVERGUENZA_PROMPT
+            check(example.replace("<user>", "bob").replace("<node>", "pve"))
 
 
 def test_tajonaso_keeps_its_current_wording_untouched_by_this_move() -> None:
@@ -157,3 +185,8 @@ def test_load_prompt_rejoins_wrapped_lines_and_keeps_blank_line_paragraph_breaks
 def test_load_prompt_raises_a_clear_error_for_a_missing_file() -> None:
     with pytest.raises(FileNotFoundError):
         load_prompt("no_such_prompt")
+
+
+def test_an_unidentified_port_alone_does_not_start_an_investigation() -> None:
+    assert "A port you cannot identify is not suspicious by itself" in REVIEWER_PROMPT
+    assert "without the routine check" in SINVERGUENZA_PROMPT

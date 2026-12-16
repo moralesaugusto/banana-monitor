@@ -1,0 +1,237 @@
+"""Facts about a host that code can read exactly: operating system, kernel, pending updates and whether
+root may log in over SSH with a password. Banana records them itself when a run starts and tells the agents,
+because a small model sometimes invents a version or forgets to look."""
+
+import asyncio
+import ipaddress
+import json
+import re
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+
+from app.db.session import Databases
+from app.domain.models import Device, HostFinding, Integration
+from app.integrations.generic_ssh.exec import SshExecError, run_command
+from app.llm.agent import Recorder
+from app.llm.inspect_tools import _load, own_addresses, proxmox_get
+from app.llm.tool_base import AgentToolError
+
+SOURCE = "banana"
+"""`HostFinding.source` of these records, where an agent's name otherwise stands."""
+EXACT_KINDS = ("os", "patch", "performance")
+"""An agent's record of these kinds is ignored where Banana has one. For performance that is only a host whose
+health could not be checked, which agents otherwise report as "Health OK"."""
+ROOT_LOGIN = "Root can log in over SSH with a password"
+_CONCURRENCY = 8
+_COMMAND_TIMEOUT_SECONDS = 45.0
+
+# Fixed text, read-only, one login per host. `sshd -T` prints the effective settings and needs root; without
+# it the section stays empty and nothing is claimed.
+_LINUX_SCRIPT = """export LC_ALL=C
+echo '#os'; cat /etc/os-release
+echo '#debian'; cat /etc/debian_version 2>/dev/null
+echo '#kernel'; uname -r
+echo '#cpu'; nproc; grep -m1 'model name' /proc/cpuinfo
+echo '#memory'; grep MemTotal /proc/meminfo
+if command -v apt >/dev/null; then echo '#apt'; apt list --upgradable 2>/dev/null && echo '#apt-ok'
+elif command -v dnf >/dev/null; then echo '#dnf'; dnf -q check-update 2>/dev/null; echo "#dnf-exit $?"; fi
+echo '#sshd'; /usr/sbin/sshd -T 2>/dev/null
+"""
+
+
+def repeats_root_login(kind: str, title: str) -> bool:
+    """Agents record this one again in their own words, which would list the same problem several times."""
+    words = title.lower()
+    return kind == "vulnerability" and "root" in words and ("password" in words or "login" in words)
+
+
+def only_about_banana(ip: str, text: str) -> str | None:
+    """Banana's own address, if `text` names it and no other address than the host's. Its regular logins look
+    like an intrusion to a model, also when it was told whose they are."""
+    named = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)) - {ip}
+    own = own_addresses([ip])
+    return own[0] if named and named <= set(own) else None
+
+
+@dataclass
+class Fact:
+    kind: str
+    severity: str
+    title: str
+    detail: str
+
+
+def _sections(output: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    current: list[str] = []
+    for line in output.splitlines():
+        if re.match(r"#[a-z-]+( \d+)?$", line):
+            current = sections.setdefault(line[1:], [])
+        elif line.strip():
+            current.append(line.strip())
+    return sections
+
+
+def _updates(sections: dict[str, list[str]]) -> Fact | None:
+    if "apt-ok" in sections:
+        packages = [line for line in sections["apt"] if "/" in line]
+        security = sum("-security" in line.split()[0] for line in packages)
+        names = [line.split("/")[0] for line in packages]
+        detail = f"Security updates: {security}. "
+        severity = "medium" if security else "low"
+    elif "dnf-exit 0" in sections or "dnf-exit 100" in sections:
+        lines = [line.split() for line in sections["dnf"]]
+        end = next((i for i, words in enumerate(lines) if words[0] == "Obsoleting"), len(lines))
+        names = [words[0] for words in lines[:end] if len(words) == 3]
+        detail, severity = "", "medium"
+    else:
+        return None
+    if not names:
+        return Fact("patch", "info", "No pending updates", "As of the host's last package list refresh.")
+    more = ", ..." if len(names) > 8 else ""
+    title = f"{len(names)} pending update{'' if len(names) == 1 else 's'}"
+    return Fact("patch", severity, title, f"{detail}Packages: {', '.join(names[:8])}{more}")
+
+
+def _root_login(sections: dict[str, list[str]]) -> Fact | None:
+    settings = dict(line.lower().split(" ", 1) for line in sections.get("sshd", []) if " " in line)
+    by_password = "yes" in (
+        settings.get("passwordauthentication"),
+        settings.get("kbdinteractiveauthentication"),
+    )
+    if settings.get("permitrootlogin") != "yes" or not by_password:
+        return None
+    return Fact(
+        "vulnerability",
+        "medium",
+        ROOT_LOGIN,
+        "The SSH server allows root logins and password logins, so the password is all that protects full "
+        "control. Use an SSH key and set PermitRootLogin to prohibit-password.",
+    )
+
+
+def parse_linux(output: str) -> list[Fact]:
+    sections = _sections(output)
+    release = dict(line.split("=", 1) for line in sections.get("os", []) if "=" in line)
+    facts = []
+    name = release.get("PRETTY_NAME", "").strip("\"'")
+    if name:
+        cpu = sections.get("cpu", [])
+        memory = re.search(r"(\d+) kB", " ".join(sections.get("memory", [])))
+        parts = [
+            f"Debian version {' '.join(sections['debian'])}" if sections.get("debian") else "",
+            f"kernel {' '.join(sections.get('kernel', []))}",
+            f"{cpu[0]} CPU threads" if cpu else "",
+            cpu[1].split(":", 1)[-1].strip() if len(cpu) > 1 else "",
+            f"{int(memory[1]) // 1024} MB of memory" if memory else "",
+        ]
+        facts.append(Fact("os", "info", name, ", ".join(p for p in parts if p)))
+    return [*facts, *(f for f in (_updates(sections), _root_login(sections)) if f)]
+
+
+async def _linux(databases: Databases, integration_id: int) -> list[Fact]:
+    integration, credential = await _load(databases, integration_id, "generic_ssh")
+    try:
+        _, stdout, _ = await run_command(
+            integration.config, credential, _LINUX_SCRIPT, _COMMAND_TIMEOUT_SECONDS
+        )
+    except SshExecError as exc:
+        raise AgentToolError(str(exc)) from exc
+    return parse_linux(stdout)
+
+
+def _reason(error: AgentToolError) -> str:
+    if "403" in str(error):
+        return "The Proxmox API token may not read this (403). Give it the PVEAuditor role."
+    return str(error)
+
+
+async def _proxmox(databases: Databases, integration_id: int) -> list[Fact]:
+    async def get(path: str) -> Any:
+        return await proxmox_get(databases, {"integration_id": integration_id, "path": path})
+
+    version = json.loads((await get("/version"))["data"])["version"]
+    nodes = [n["node"] for n in json.loads((await get("/nodes"))["data"])]
+    facts = [Fact("os", "info", f"Proxmox VE {version}", f"Node names: {', '.join(nodes) or 'none visible'}")]
+    for node in nodes:
+        on_node = f" on node {node}" if len(nodes) > 1 else ""
+        try:
+            await get(f"/nodes/{node}/status")
+        except AgentToolError as exc:
+            title = f"Health{on_node} could not be checked"
+            facts.append(Fact("performance", "info", title, _reason(exc)))
+        try:
+            count = (await get(f"/nodes/{node}/apt/update"))["pending_updates"]
+        except AgentToolError as exc:
+            title = f"Pending updates{on_node} could not be checked"
+            facts.append(Fact("patch", "info", title, _reason(exc)))
+            continue
+        title = f"{count} pending update{'' if count == 1 else 's'}" if count else "No pending updates"
+        facts.append(Fact("patch", "medium" if count else "info", title + on_node, f"Node {node}"))
+    return facts
+
+
+async def _save(databases: Databases, run_id: int, ip: str, device_id: int | None, facts: list[Fact]) -> None:
+    async with databases.app_session_factory() as session:
+        for fact in facts:
+            session.add(
+                HostFinding(
+                    run_id=run_id, device_id=device_id, ip=ip, kind=fact.kind, severity=fact.severity,
+                    title=fact.title, detail=fact.detail, source=SOURCE,
+                )
+            )
+        await session.commit()
+
+
+async def collect(databases: Databases, recorder: Recorder, run_id: int, targets: list[str]) -> list[str]:
+    """Records the facts of every Linux and Proxmox host in the run that has its own integration, and
+    returns them as lines for the agents. A host that cannot be read is left to them."""
+    async with databases.app_session_factory() as session:
+        integrations = list(
+            await session.scalars(
+                select(Integration).where(
+                    Integration.enabled,
+                    Integration.credential_id.is_not(None),
+                    Integration.integration_type.in_(["generic_ssh", "proxmox"]),
+                )
+            )
+        )
+        devices = {d.id: d for d in await session.scalars(select(Device))}
+    gate = asyncio.Semaphore(_CONCURRENCY)
+
+    async def one(integration: Integration) -> list[str]:
+        device = devices.get(integration.config.get("device_id", -1))
+        ip = str((device and device.primary_ip) or integration.config.get("host") or "")
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            return []
+        if targets and ip not in targets or integration.config.get("os_family") == "windows":
+            return []
+        started = time.monotonic()
+        facts: list[Fact] = []
+        async with gate:
+            try:
+                read = _proxmox if integration.integration_type == "proxmox" else _linux
+                facts = await read(databases, integration.id)
+                await _save(databases, run_id, ip, device.id if device else None, facts)
+                response: dict[str, Any] = {"facts": [f"{f.title}. {f.detail}" for f in facts]}
+            except (AgentToolError, ValueError, KeyError) as exc:  # unreachable, or an answer we cannot read
+                response = {"error": f"{type(exc).__name__}: {exc}"}
+        await recorder.step(
+            kind="tool",
+            name="host_facts",
+            agent=SOURCE,
+            request={"ip": ip, "integration": integration.name},
+            response=response,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        lines = [f"- {ip}: {f.title}. {f.detail}" for f in facts]
+        if facts and (own := own_addresses([ip])):
+            lines.append(f"- {ip}: logins and connections from {own[0]} are Banana itself, not an intrusion.")
+        return lines
+
+    return [line for lines in await asyncio.gather(*(one(i) for i in integrations)) for line in lines]
