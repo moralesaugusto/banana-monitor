@@ -19,7 +19,7 @@ Open **https://localhost:8000** (a self-signed certificate is generated on first
 
 The defaults are fine for local use: the server binds `127.0.0.1`, data goes in `backend/data/`, and an encryption master key is generated automatically on first run (a warning is logged with its path; back that file up once it exists, and keep it out of backups of the data directory). `.env` is optional (copy `.env.example` to change something) and holds only startup settings (`BANANA_*`); everything else (networks, integrations, credentials, Telegram, agents) is configured in the UI and stored in the databases.
 
-**Ollama (optional, for the chat assistant and AI agents):** set `BANANA_OLLAMA_BASE_URL` and `BANANA_OLLAMA_MODEL` in `.env` before the first run if your Ollama is not on `localhost`. They only seed the initial settings; afterwards change them in the UI.
+**AI model (optional, for the chat assistant and AI agents):** the setup wizard connects one: Ollama, any OpenAI-compatible server on your network, or OpenRouter. To preset Ollama instead, set `BANANA_OLLAMA_BASE_URL` and `BANANA_OLLAMA_MODEL` in `.env` before the first run if your Ollama is not on `localhost`. They only seed the initial settings; afterwards change them in the UI.
 
 **Telegram (optional):** create a bot with @BotFather, paste its token under Settings > Telegram, message the bot, add the chat id it replies with, then enable it.
 

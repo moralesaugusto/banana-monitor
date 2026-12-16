@@ -71,7 +71,14 @@ Agents never call each other: they pass messages you can read in the app, under 
 
 They need a model: [Ollama](https://ollama.com), any OpenAI-compatible server on your network, or OpenRouter. With a local model, what the agents read is not sent to an outside AI service; with OpenRouter it is.
 
-**Know the limits.** AI results can be wrong, so check a finding before you act on it. The two inspectors log in with read-only commands, but they can also send web requests, including form submissions, to devices on your network. To review those first, require approval for tool calls on the agent, or switch off its `submit_http_form` tool.
+**Know the limits.** AI results can be wrong, so check a finding before you act on it. The harness limits what an agent can do; it does not make the model right.
+
+**What can change a device?** Two things:
+
+- **Installing updates** (Health inspector only). This always waits for your approval.
+- **Web requests** to devices on your network (Health inspector and Security investigator). Most only read a page, but a web request can also change a setting. These do not wait for you by default. To review them first, require approval for tool calls on that agent, or switch off its `submit_http_form` tool.
+
+Commands the agents run when they log in to a device are read-only.
 
 ## Useful without AI too
 
