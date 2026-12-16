@@ -2,8 +2,9 @@
 """Single command to start Banana after a `git pull`.
 
 Rebuilds the frontend if its source changed since the last build (a release
-download ships it built, so Node.js is not needed there), then hands off to the backend (`uv run banana`), which syncs its own virtualenv from the
-lockfile and applies every pending database migration on startup by itself -
+download ships it built, so Node.js is not needed there), offers to download uv
+if it is missing, then hands off to the backend (`uv run banana`), which syncs
+its own virtualenv from the lockfile and applies every pending database migration on startup by itself -
 neither needs a manual `make build`/`make migrate` step first.
 """
 
@@ -11,11 +12,13 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 BACKEND = ROOT / "backend"
+LOCAL_UV = ROOT / ".uv" / "uv"
 
 
 def newest_mtime(*paths: Path) -> float:
@@ -60,13 +63,33 @@ def build_frontend_if_needed() -> None:
     run(["npm", "run", "build"], cwd=FRONTEND)
 
 
+def find_or_install_uv() -> str:
+    uv = shutil.which("uv") or shutil.which(LOCAL_UV)
+    if uv:
+        return uv
+    # Ask first: this downloads and runs a program. uv goes in .uv/; nothing is added to the PATH.
+    print("uv is not installed. Banana needs it to run.")
+    question = "Download it from astral.sh into this folder? [Y/n] "
+    if not sys.stdin.isatty() or input(question).strip().lower() not in ("", "y", "yes"):
+        sys.exit("Get uv from https://docs.astral.sh/uv/ and run this again.")
+    # astral.sh answers 403 to Python's default User-Agent.
+    request = urllib.request.Request("https://astral.sh/uv/install.sh", headers={"User-Agent": "banana"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            installer = response.read()
+    except OSError as exc:
+        sys.exit(f"Could not download uv: {exc}")
+    env = {**os.environ, "UV_UNMANAGED_INSTALL": str(LOCAL_UV.parent)}
+    subprocess.run(["sh"], input=installer, env=env, check=True)
+    return str(LOCAL_UV)
+
+
 def main() -> None:
-    if shutil.which("uv") is None:
-        sys.exit("uv is not installed. Get it from https://docs.astral.sh/uv/ and run this again.")
+    uv = find_or_install_uv()
     build_frontend_if_needed()
     print("+ uv run banana  (in backend)", flush=True)
     os.chdir(BACKEND)
-    os.execvp("uv", ["uv", "run", "banana"])
+    os.execv(uv, [uv, "run", "banana"])
 
 
 if __name__ == "__main__":

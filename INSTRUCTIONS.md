@@ -4,7 +4,7 @@ Quick path to a working local instance. This is the fast local-dev version; a pr
 
 ## Prerequisites
 
-- [uv](https://docs.astral.sh/uv/) (manages the backend's Python version and virtualenv — no separate Python install needed)
+- [uv](https://docs.astral.sh/uv/) (manages the backend's Python version and virtualenv — no separate Python install needed). If it is missing, `python3 banana.py` offers to download it into `.uv/`; the `make` commands need it installed on your system
 - Node.js 20+, only when running from a git clone. The release download has the web pages built already.
 
 ## Just run it

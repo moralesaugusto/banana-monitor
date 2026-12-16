@@ -43,7 +43,7 @@ A model only reads and writes text. The **harness** is everything around it that
 
 ## Try it
 
-You need Linux and [uv](https://docs.astral.sh/uv/) (one small download). nmap is optional and gives better discovery.
+You need Linux and Python 3. If [uv](https://docs.astral.sh/uv/) is missing, Banana asks before downloading it into its own folder. nmap is optional and gives better discovery.
 
 ```
 curl -L https://github.com/moralesaugusto/banana-monitor/releases/latest/download/banana-monitor.tar.gz | tar xz
