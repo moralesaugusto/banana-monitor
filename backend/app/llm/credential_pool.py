@@ -14,6 +14,7 @@ each is relaxed by its own AiModeSettings flag - see internal notes."""
 import asyncio
 import ipaddress
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,10 +52,15 @@ MEMORY_SECONDS = 900.0
 PORT_CHECK_SECONDS = 3.0
 
 TOOL_PORTS = {"generic_ssh": 22, "windows_winrm": 5986, "proxmox": 8006}
+HTTP_TYPE_KEY = "http"
 TOOL_CREDENTIAL_TYPES = {
     "generic_ssh": {CredentialType.SSH_KEY, CredentialType.SSH_PASSWORD},
     "windows_winrm": {CredentialType.BASIC_AUTH},
     "proxmox": {CredentialType.API_TOKEN},
+    # submit_http_form rides stored secrets as an Authorization header: basic auth (username/password)
+    # or a bearer token (an API key stored as {token}). No http integration exists, so these only ever
+    # come from network auto-login bindings or the agent pool.
+    HTTP_TYPE_KEY: {CredentialType.BASIC_AUTH, CredentialType.API_TOKEN},
 }
 
 SAFEGUARD_LABELS = {
@@ -83,6 +89,7 @@ class Candidate:
     credential_id: int
     label: str
     source: str  # host-bound | network | pool
+    credential_type: CredentialType
     integration: Integration | None = None
 
 
@@ -208,7 +215,7 @@ async def _candidates(
         if row is None or (source != "host-bound" and row.credential_type not in types):
             return
         seen.add(credential_id)
-        out.append(Candidate(credential_id, row.label, source, integration))
+        out.append(Candidate(credential_id, row.label, source, row.credential_type, integration))
 
     for integration in integrations:
         if bound_here(integration):
@@ -433,6 +440,77 @@ async def resolve(
     raise AgentToolError(
         f"none of the {tried or len(candidates)} stored credential(s) allowed for {type_key} "
         f"was accepted by {ip}"
+    )
+
+
+async def resolve_http(
+    databases: Databases,
+    agent_name: str | None,
+    host: str,
+    port: int,
+    attempt: Callable[[CredentialType, dict[str, Any]], Awaitable[tuple[str, Any]]],
+    *,
+    mutating: bool = False,
+) -> tuple[str, str, Any]:
+    """Tries each stored basic-auth / bearer credential allowed for `host` in order, calling
+    `attempt(credential_type, secret)` until one is accepted. `attempt` makes the real HTTP request
+    with the credential attached and returns (status, value), status one of "accepted", "rejected"
+    (401/403 - try the next) or "skip" (the secret can't form an Authorization header - not counted);
+    a transport failure must raise AgentToolError (abort). Reuses the pool's scope check, per-host
+    attempt cap and rejection/worked memory, and records one audit event for the credential that
+    worked. The secret is passed to the callback as a local value and never logged or returned.
+
+    Returns (label, source, value) of the accepted credential, or raises AgentToolError."""
+    type_key = HTTP_TYPE_KEY
+    ip, device = await _locate(databases, host)
+    async with databases.app_session_factory() as session:
+        settings = await ensure_default_ai_mode_settings(session)
+        agent = (
+            await session.scalar(select(AiAgent).where(AiAgent.name == agent_name)) if agent_name else None
+        )
+    network_id, _ = await _check_scope(databases, ip, device, settings)
+    candidates = await _candidates(databases, agent, type_key, ip, device, network_id, settings, mutating)
+    if not candidates:
+        raise AgentToolError(
+            f"no stored basic-auth or bearer credential may be used on {ip}: none is bound to its "
+            "network or in the agent pool"
+            + ("" if not mutating else " for a mutating request (see the apply_updates safeguard)")
+        )
+
+    worked = _worked.get((ip, type_key))
+    worked_id = worked[0] if worked and _fresh(worked[1]) else None
+    rank = {"host-bound": 0, "network": 1, "pool": 2}
+    candidates.sort(key=lambda c: (rank[c.source], 0 if c.credential_id == worked_id else 1))
+
+    limit = None if settings.cred_no_attempt_limit else MAX_ATTEMPTS_PER_HOST
+    failures = sum(1 for (h, t, _), stamp in _rejected.items() if h == ip and t == type_key and _fresh(stamp))
+    tried = 0
+    for candidate in candidates:
+        key = (ip, type_key, candidate.credential_id)
+        if key in _rejected and _fresh(_rejected[key]):
+            continue
+        secret = await _decrypt(databases, candidate.credential_id)
+        if secret is None:
+            continue
+        if limit is not None and failures >= limit:
+            raise AgentToolError(
+                f"{failures} credentials were already rejected by {ip} in the last "
+                f"{int(MEMORY_SECONDS // 60)} minutes; stopped to avoid locking an account "
+                "(Settings > AI > Discovery > Credential safeguards)"
+            )
+        status, value = await attempt(candidate.credential_type, secret)
+        if status == "skip":
+            continue
+        tried += 1
+        if status == "rejected":
+            _rejected[key] = time.monotonic()
+            failures += 1
+            continue
+        _worked[(ip, type_key)] = (candidate.credential_id, time.monotonic())
+        await _record_use(databases, agent_name, candidate, ip)
+        return candidate.label, candidate.source, value
+    raise AgentToolError(
+        f"none of the {tried or len(candidates)} stored credential(s) was accepted by {ip}:{port}"
     )
 
 

@@ -340,8 +340,10 @@ class DiscoverySettings(Base, TimestampMixin):
     """Size cap for metrics.db; oldest samples are trimmed past it (metrics/rollup.py)."""
     dns_server: Mapped[str] = mapped_column(default="")
     """DNS server asked for host names (reverse lookups) during discovery; empty = the system resolver."""
-    auto_accept_services: Mapped[bool] = mapped_column(default=False)
-    """A newly seen service candidate is accepted and monitored at once instead of waiting for review."""
+    auto_accept_services: Mapped[bool] = mapped_column(default=True)
+    """A newly seen service candidate is accepted and monitored at once instead of waiting for review.
+    On for new installations; an existing one keeps its setting. A web page answering with an error still
+    waits for review (discovery/service.py)."""
     ssh_hostkey_approval: Mapped[bool] = mapped_column(default=True)
     """Auto-login sends no password to a host whose SSH key a human has not approved. Off on installs that
     already used auto-login before this existed (the migration), on for new ones."""

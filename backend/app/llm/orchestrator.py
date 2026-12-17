@@ -28,7 +28,16 @@ from sqlalchemy import select
 from app.background import spawn
 from app.db.session import Databases
 from app.domain.enums import EventSeverity
-from app.domain.models import AiAgentMemory, AiCustomTool, AiGuardrail, AiMessage, AiRun, Event, utcnow
+from app.domain.models import (
+    AiAgentMemory,
+    AiCustomTool,
+    AiGuardrail,
+    AiMessage,
+    AiRun,
+    Event,
+    Integration,
+    utcnow,
+)
 from app.llm import host_facts
 from app.llm.agent import DEFAULT_SYSTEM_PROMPT, Recorder, _active, _clip
 from app.llm.agent_tools import dispatch, effective_memory_limits, schemas_for
@@ -881,6 +890,18 @@ async def run_agent(databases: Databases, run_id: int) -> None:
                 t.name: t for t in await session.scalars(select(AiCustomTool).where(AiCustomTool.enabled))
             }
             guardrails = list(await session.scalars(select(AiGuardrail).where(AiGuardrail.enabled)))
+            # Ticked by default, but offered to a model only once a key is saved: without one every call
+            # would just return "not configured".
+            virustotal_ready = (
+                await session.scalar(
+                    select(Integration.id).where(
+                        Integration.integration_type == "virustotal",
+                        Integration.enabled,
+                        Integration.credential_id.is_not(None),
+                    )
+                )
+                is not None
+            )
 
         agents = {
             a["name"]: AgentCfg(
@@ -891,7 +912,7 @@ async def run_agent(databases: Databases, run_id: int) -> None:
                 model=a["model"],
                 temperature=a["temperature"],
                 max_iterations=a["max_iterations"],
-                enabled_tools=a["enabled_tools"],
+                enabled_tools=[t for t in a["enabled_tools"] if virustotal_ready or t != "virustotal_lookup"],
                 mcp_url_override=a.get("mcp_url_override"),
                 mcp_timeout_seconds=float(a.get("mcp_timeout_seconds") or 0),
                 subscribes=a["subscribes"],

@@ -27,6 +27,9 @@ async def test_scan_attaches_suggested_integration_type_to_service_candidate(
     monkeypatch.setattr(tcp_ports, "scan_ports", _fake_scan_ports)
     monkeypatch.setattr(http_probe, "probe_http", _fake_probe_http)
 
+    # These tests check the review-queue suggestion, so keep services in the queue (auto-accept is
+    # on by default since 1.8.3).
+    await client.put("/api/system/discovery-settings", json={"auto_accept_services": False})
     await network_scanner.scan_network(get_databases(), network["id"])
 
     discovery_service = DiscoveryService(get_databases())
@@ -62,6 +65,9 @@ async def test_scan_attaches_banner_for_non_http_open_port(
         banner_grab, "grab_banner", _fake_grab_banner_ssh
     )
 
+    # These tests check the review-queue suggestion, so keep services in the queue (auto-accept is
+    # on by default since 1.8.3).
+    await client.put("/api/system/discovery-settings", json={"auto_accept_services": False})
     await network_scanner.scan_network(get_databases(), network["id"])
 
     discovery_service = DiscoveryService(get_databases())
@@ -85,6 +91,9 @@ async def test_scan_leaves_suggestion_out_when_no_confident_guess(
     monkeypatch.setattr(tcp_ports, "scan_ports", _fake_scan_ports_unrecognized_port)
     monkeypatch.setattr(http_probe, "probe_http", _fake_probe_http_none)
 
+    # These tests check the review-queue suggestion, so keep services in the queue (auto-accept is
+    # on by default since 1.8.3).
+    await client.put("/api/system/discovery-settings", json={"auto_accept_services": False})
     await network_scanner.scan_network(get_databases(), network["id"])
 
     discovery_service = DiscoveryService(get_databases())
@@ -110,6 +119,9 @@ async def test_scan_suggests_generic_ssh_for_port_22_regardless_of_os(
     monkeypatch.setattr(tcp_ports, "scan_ports", _fake_scan_ports_ssh_only)
     monkeypatch.setattr(http_probe, "probe_http", _fake_probe_http_none)
 
+    # These tests check the review-queue suggestion, so keep services in the queue (auto-accept is
+    # on by default since 1.8.3).
+    await client.put("/api/system/discovery-settings", json={"auto_accept_services": False})
     await network_scanner.scan_network(get_databases(), network["id"])
 
     discovery_service = DiscoveryService(get_databases())

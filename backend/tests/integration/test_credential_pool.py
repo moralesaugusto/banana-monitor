@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import json
 from collections.abc import AsyncIterator
 
@@ -257,4 +259,142 @@ async def test_list_inspect_targets_names_pool_credentials_but_never_secrets(dat
         "scope": "pool",
         "credentials": [{"label": "in-pool", "credential_type": "ssh_password"}],
     }
-    assert GOOD not in json.dumps(result)
+
+
+# --- submit_http_form with stored credentials -------------------------------------------------
+
+
+def _basic_header(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def _ba(password: str) -> dict[str, str]:
+    return {"username": "admin", "password": password}
+
+
+async def _http_credential(dbs, label, credential_type, secret, *, pool=True) -> int:
+    async with dbs.credentials_session_factory() as session:
+        credential = await CredentialService(get_secret_box()).create(
+            session, label, credential_type, secret, in_agent_pool=pool
+        )
+        return credential.id
+
+
+async def _http_server(accept: str | None):
+    """A loopback HTTP server that answers 200 only when the request's Authorization header equals
+    `accept` (None accepts nothing), and records every Authorization header it saw."""
+    seen: list[str | None] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        auth = None
+        for line in head.split("\r\n"):
+            if line.lower().startswith("authorization:"):
+                auth = line.split(":", 1)[1].strip()
+        seen.append(auth)
+        if accept is not None and auth == accept:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        else:
+            writer.write(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1], seen
+
+
+async def _submit(dbs, port: int, **extra):
+    arguments = {"target": "127.0.0.1", "port": port, "method": "GET", **extra}
+    return await agent_tools.dispatch(
+        dbs, "submit_http_form", arguments, enabled=["submit_http_form"], agent_name="bellaco"
+    )
+
+
+async def test_http_pool_tries_basic_auth_until_accepted_and_reports_the_label(databases) -> None:
+    credential_pool.clear_memory()
+    await _http_credential(databases, "wrong", CredentialType.BASIC_AUTH, _ba(BAD))
+    await _http_credential(databases, "right", CredentialType.BASIC_AUTH, _ba(GOOD))
+    await _agent(databases)
+    server, port, seen = await _http_server(_basic_header("admin", GOOD))
+    try:
+        result = await _submit(databases, port, use_stored_credentials=True)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert result["status"] == 200
+    assert result["credential"] == "right"
+    assert result["credential_source"] == "pool"
+    # the wrong credential was sent first (lower id), got a 401, then the right one was accepted
+    assert seen == [_basic_header("admin", BAD), _basic_header("admin", GOOD)]
+    assert GOOD not in str(result)  # the secret itself never comes back
+
+
+async def test_http_pool_uses_a_bearer_token(databases) -> None:
+    credential_pool.clear_memory()
+    await _http_credential(databases, "api", CredentialType.API_TOKEN, {"token": "s3cr3t"})
+    await _agent(databases)
+    server, port, seen = await _http_server("Bearer s3cr3t")
+    try:
+        result = await _submit(databases, port, use_stored_credentials=True)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert result["status"] == 200
+    assert result["credential"] == "api"
+    assert seen == ["Bearer s3cr3t"]
+
+
+async def test_http_skips_a_token_that_cannot_form_a_bearer_header_without_counting_it(databases) -> None:
+    credential_pool.clear_memory()
+    # A Proxmox-shaped api_token (token_id/token_secret) cannot become a bearer header - it must be
+    # skipped silently, not sent and not counted as a rejected attempt.
+    await _http_credential(
+        databases, "proxmox", CredentialType.API_TOKEN, {"token_id": "x", "token_secret": "y"}
+    )
+    await _http_credential(databases, "api", CredentialType.API_TOKEN, {"token": "good"})
+    await _agent(databases)
+    server, port, seen = await _http_server("Bearer good")
+    try:
+        result = await _submit(databases, port, use_stored_credentials=True)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert result["credential"] == "api"
+    assert seen == ["Bearer good"]  # the proxmox token sent no request at all
+
+
+async def test_http_attempt_cap_stops_a_run(databases, monkeypatch: pytest.MonkeyPatch) -> None:
+    credential_pool.clear_memory()
+    monkeypatch.setattr(credential_pool, "MAX_ATTEMPTS_PER_HOST", 2)
+    for index in range(3):
+        await _http_credential(
+            databases, f"bad-{index}", CredentialType.BASIC_AUTH, _ba(BAD)
+        )
+    await _agent(databases)
+    server, port, seen = await _http_server(None)
+    try:
+        with pytest.raises(AgentToolError, match="stopped to avoid locking an account"):
+            await _submit(databases, port, use_stored_credentials=True)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert len([s for s in seen if s]) == 2
+
+
+async def test_http_without_the_flag_sends_no_stored_credential(databases) -> None:
+    credential_pool.clear_memory()
+    await _http_credential(databases, "right", CredentialType.BASIC_AUTH, _ba(GOOD))
+    await _agent(databases)
+    server, port, seen = await _http_server(_basic_header("admin", GOOD))
+    try:
+        result = await _submit(databases, port)
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert "credential" not in result
+    assert seen == [None]  # no Authorization header was sent

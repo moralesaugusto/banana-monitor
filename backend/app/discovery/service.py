@@ -104,7 +104,12 @@ class DiscoveryService:
 
     async def _auto_accept_service(self, fingerprint: str, attrs: dict[str, Any]) -> None:
         """With `auto_accept_services` on, a pending service candidate becomes a monitored Service
-        right away, with the same type and config the Discovery page pre-selects."""
+        right away, with the same type and config the Discovery page pre-selects. A web page that did not
+        answer 2xx or 3xx waits for review: the regular check would count it as down at once and alert."""
+        if attrs.get("protocol") in ("http", "https"):
+            status = str((attrs.get("http") or {}).get("status_code", ""))
+            if not (status.isdigit() and 200 <= int(status) < 400):
+                return
         async with self._databases.app_session_factory() as session:
             if not (await ensure_default_discovery_settings(session)).auto_accept_services:
                 return

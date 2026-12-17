@@ -14,7 +14,7 @@ import {
 import { useCreateIntegration, useIntegrations, useIntegrationTypes } from '../api/integrations'
 import { useCreateNetwork, useNetworks, useNetworkSuggestions, useScanStatus } from '../api/networks'
 import { useSshHostKeys } from '../api/sshHostKeys'
-import { useScanAll, useScanOverview, useUpdateDiscoverySettings } from '../api/system'
+import { useDiscoverySettings, useScanAll, useScanOverview, useUpdateDiscoverySettings } from '../api/system'
 import type { Network } from '../api/types'
 import { Badge } from '../components/Badge'
 import { Card } from '../components/Card'
@@ -279,6 +279,7 @@ function ScanStep() {
 function ReviewStep() {
   const { data: candidates } = useDiscoveredCandidates()
   const { data: hostKeys } = useSshHostKeys()
+  const { data: discovery } = useDiscoverySettings()
   const accept = useAcceptService()
   const [picks, setPicks] = useState<Record<number, boolean>>({})
   const [accepting, setAccepting] = useState(false)
@@ -306,9 +307,13 @@ function ReviewStep() {
     <>
       <StepCard
         title="Choose what to monitor"
-        text="Devices are already listed on the Devices page. Pick the services to check regularly; web pages that answered normally are ticked for you. The rest stay on the Discovery page."
+        text={
+          discovery?.auto_accept_services
+            ? 'Devices are listed on the Devices page, and services that answer normally are monitored as soon as they are found. Listed here are the ones that need your choice, such as web pages that answered with an error. The rest stay on the Discovery page.'
+            : 'Devices are already listed on the Devices page. Pick the services to check regularly; web pages that answered normally are ticked for you. The rest stay on the Discovery page.'
+        }
       >
-        {candidates?.length === 0 && <p className="text-sm text-fg-muted">No services are waiting for review.</p>}
+        {candidates?.length === 0 && <p className="text-sm text-fg-muted">No services are waiting for your choice.</p>}
         {rows.length > 0 && (
           <div className="max-h-96 overflow-y-auto rounded-control border border-line">
             {rows.map(({ candidate, attrs, picked: checked }) => (

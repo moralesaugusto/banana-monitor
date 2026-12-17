@@ -172,6 +172,9 @@ TOOL_GUIDES: dict[str, ToolGuide] = {
             "GET, POST, PUT, PATCH, DELETE or HEAD, so a request can change a device that accepts it.",
             f"Stops after {FORM_SUBMIT_TIMEOUT_SECONDS:.0f} seconds.",
             "Cookies and authorization headers are removed from the response.",
+            "With use_stored_credentials, stored basic-auth and bearer credentials for the host are "
+            "tried in order until one is accepted (not 401/403); the accepted label is reported, never "
+            "the secret, and the same per-host attempt cap and scope rules as the SSH pool apply.",
             "A dry run sends nothing.",
             _OUTPUT,
         ),

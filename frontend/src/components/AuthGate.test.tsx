@@ -76,6 +76,7 @@ describe('AuthGate', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
     await waitFor(() => expect(body).toEqual({ current_password: 'admin', new_password: 'x' }))
     expect(await screen.findByText('the dashboard')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/setup') // the first sign-in continues in the setup wizard
   })
 
   it('returns to the login page when a request finds the session has ended', async () => {

@@ -50,9 +50,12 @@ async def test_fresh_install_seeds_all_five_with_the_right_powers(databases):
     for name in ("sinverguenza", "reporter", "discoverer"):
         assert agents[name].allow_changes is False and "apply_updates" not in agents[name].enabled_tools
     assert "save_report" not in agents["sinverguenza"].enabled_tools  # investigates, never reports itself
-    assert "virustotal_lookup" not in agents["sinverguenza"].enabled_tools  # internet access is opt-in
+    # Ticked by default; a run offers it only once a VirusTotal key is saved. No other agent goes online.
+    assert "virustotal_lookup" in agents["sinverguenza"].enabled_tools
     assert not any(
-        "virustotal_lookup" in a.enabled_tools or "web_search" in a.enabled_tools for a in agents.values()
+        "virustotal_lookup" in a.enabled_tools or "web_search" in a.enabled_tools
+        for a in agents.values()
+        if a.name != "sinverguenza"
     )
     assert ["result.reviewer", "result.discoverer", *(f"result.{n}" for n in NEW)] == [
         t for t in agents["reporter"].subscribes if t.startswith("result.")
@@ -295,6 +298,11 @@ async def test_maestros_virustotal_permission_carries_over_to_sinverguenza(datab
 
 async def test_maestro_without_virustotal_does_not_grant_it_to_sinverguenza(databases):
     await _pre_maestro_merge_install(databases)  # this maestro never had virustotal_lookup enabled
+    async with databases.app_session_factory() as session:
+        sinverguenza = await session.scalar(select(AiAgent).where(AiAgent.name == "sinverguenza"))
+        assert sinverguenza is not None
+        sinverguenza.enabled_tools = [t for t in sinverguenza.enabled_tools if t != "virustotal_lookup"]
+        await session.commit()
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
     assert "virustotal_lookup" not in (await _agents(databases))["sinverguenza"].enabled_tools

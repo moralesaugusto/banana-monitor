@@ -12,6 +12,9 @@ from app.llm.client import LLMRequestError, call_chat_completions, list_models
 
 REPLY_TIMEOUT_SECONDS = 60.0
 SLOW_SECONDS = 20.0
+# The largest agent conversation measured (prompt, tools, nmap and SSH output, reasoning) was about 40,000
+# tokens. Above the window Ollama drops the start of it without an error.
+MIN_CONTEXT_TOKENS = 65536
 
 PING_TOOL = {
     "type": "function",
@@ -73,6 +76,31 @@ async def _check_reply(base_url: str, api_key: str | None, model: str, timeout: 
             detail="A real run sends much larger prompts and may exceed the model call timeout.",
         )
     return VerifyCheck(id="reply", status="ok", title=f"Model replied in {elapsed:.1f}s")
+
+
+async def _check_context(base_url: str, model: str) -> VerifyCheck | None:
+    """The context size Ollama loaded the model with (its /api/ps, right after the reply check loaded it).
+    Other OpenAI-compatible servers have no such endpoint and an older Ollama does not report it: then
+    there is nothing to check, so no line is shown."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(base_url.rstrip("/").removesuffix("/v1") + "/api/ps")
+        loaded = response.json().get("models") or []
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    size = next((m.get("context_length") for m in loaded if model in (m.get("name"), m.get("model"))), None)
+    if not isinstance(size, int):
+        return None
+    if size < MIN_CONTEXT_TOKENS:
+        return VerifyCheck(
+            id="context",
+            status="warn",
+            title=f"Context window is only {size:,} tokens",
+            detail=f"Agents need {MIN_CONTEXT_TOKENS:,} or more: a long run reaches about 40,000, and Ollama "
+            "drops the start of a longer conversation without an error. Set OLLAMA_CONTEXT_LENGTH=65536 (or "
+            "Context length in the Ollama app) on the Ollama host, restart Ollama and test again.",
+        )
+    return VerifyCheck(id="context", status="ok", title=f"Context window is {size:,} tokens")
 
 
 async def _check_tools(base_url: str, api_key: str | None, model: str, timeout: float) -> VerifyCheck:
@@ -151,6 +179,10 @@ async def check_connection(
 
     if all(c.status != "fail" for c in checks):
         checks.append(await _check_reply(base_url, api_key, model, timeout))
+        if provider == AssistantProvider.OLLAMA and checks[-1].status != "fail":
+            context = await _check_context(base_url, model)
+            if context is not None:
+                checks.append(context)
         checks.append(await _check_tools(base_url, api_key, model, timeout))
     if provider == AssistantProvider.OPENROUTER and for_chat_assistant:
         checks.append(

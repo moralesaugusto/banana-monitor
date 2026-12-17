@@ -2,8 +2,12 @@
 
 What changed in each release, in short. The newest is first.
 
-## [1.8.3] - 2026-12-16
+## [1.8.3] - 2026-12-17
 
+- Agents can test whether your stored HTTP credentials still work: they try a host's saved basic-auth and bearer credentials and report which one was accepted, never the secret.
+- New installations monitor discovered services automatically (failing web pages still wait for review), and the setup wizard opens by itself the first time.
+- The Security investigator uses VirusTotal by default once a key is saved. The "Alerts" menu is now "Reports".
+- Warns when your local model's context window is under 65,536 tokens, which would silently cut long agent conversations.
 - Security: agents can no longer open files named after a password, secret or token, or `.env` files.
 - Banana reads the operating system, pending updates and SSH root password login itself, so a model cannot invent or forget them.
 - The inspectors do a full check on every run, also when the scan finds nothing wrong.

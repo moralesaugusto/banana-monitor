@@ -73,7 +73,7 @@ Stop Banana, then run `./update` in its folder and start it again with `python3 
 
 ### Try it without an AI model
 
-Open **Alerts > Reports > See an example** to read a full report straight away.
+Open **Reports > See an example** to read a full report straight away.
 
 ## The agents
 

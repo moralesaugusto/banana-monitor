@@ -201,26 +201,54 @@ async def test_auto_accept_services_creates_a_monitored_service(databases) -> No
     from app.domain.bootstrap import ensure_default_discovery_settings
     from app.domain.models import Service
 
+    ok = {"http": {"status_code": "200"}}
     service = DiscoveryService(databases)
+    async with databases.app_session_factory() as session:
+        (await ensure_default_discovery_settings(session)).auto_accept_services = False
+        await session.commit()
     await service.record_service_observation(
-        network_id=None, ip="10.0.0.5", port=80, protocol="http", attributes={}, via="network_scan"
+        network_id=None, ip="10.0.0.5", port=80, protocol="http", attributes=ok, via="network_scan"
     )
-    assert len(await service.list_candidates(CandidateStatus.PENDING)) == 1  # off by default
+    assert len(await service.list_candidates(CandidateStatus.PENDING)) == 1  # switched off
 
     async with databases.app_session_factory() as session:
         (await ensure_default_discovery_settings(session)).auto_accept_services = True
         await session.commit()
     await service.record_service_observation(
-        network_id=None, ip="10.0.0.6", port=443, protocol="https", attributes={}, via="network_scan"
+        network_id=None, ip="10.0.0.6", port=443, protocol="https", attributes=ok, via="network_scan"
     )
     await service.record_service_observation(
         network_id=None, ip="10.0.0.7", port=5432, protocol="tcp", attributes={}, via="network_scan"
     )
     await service.record_service_observation(  # re-seen while still pending: accepted now
-        network_id=None, ip="10.0.0.5", port=80, protocol="http", attributes={}, via="network_scan"
+        network_id=None, ip="10.0.0.5", port=80, protocol="http", attributes=ok, via="network_scan"
     )
 
     assert await service.list_candidates(CandidateStatus.PENDING) == []
     async with databases.app_session_factory() as session:
         configs = {s.config.get("url") or s.config["port"] for s in await session.scalars(select(Service))}
     assert configs == {"http://10.0.0.5:80", "https://10.0.0.6:443", 5432}
+
+
+@pytest.mark.asyncio
+async def test_auto_accept_is_on_by_default_but_leaves_failing_web_pages_for_review(databases) -> None:
+    from app.domain.bootstrap import ensure_default_discovery_settings
+
+    async with databases.app_session_factory() as session:
+        assert (await ensure_default_discovery_settings(session)).auto_accept_services is True
+    service = DiscoveryService(databases)
+    for port, attributes in (
+        (8080, {"http": {"status_code": "401"}}),
+        (8081, {"http": {"status_code": "503"}}),
+        (8443, {}),  # TLS, but no web page answered
+    ):
+        protocol = "https" if port == 8443 else "http"
+        await service.record_service_observation(
+            network_id=None,
+            ip="10.0.0.8",
+            port=port,
+            protocol=protocol,
+            attributes=attributes,
+            via="network_scan",
+        )
+    assert len(await service.list_candidates(CandidateStatus.PENDING)) == 3

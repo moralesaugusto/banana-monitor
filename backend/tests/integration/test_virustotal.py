@@ -237,3 +237,24 @@ async def test_plugin_validate_config_fails_closed_when_virustotal_is_unreachabl
     monkeypatch.setattr("app.integrations.virustotal.plugin.httpx.AsyncClient", _Client)
     plugin = VirusTotalPlugin()
     assert not (await plugin.validate_config({}, {"api_key": API_KEY})).ok
+
+
+async def test_a_run_offers_the_lookup_only_once_a_key_is_saved(databases, monkeypatch):
+    from app.llm.agent import create_run
+    from app.llm.orchestrator import run_agent
+
+    offered: list[set[str]] = []
+
+    async def fake(**kwargs):
+        offered.append({t["function"]["name"] for t in kwargs.get("tools") or []})
+        return {"choices": [{"message": {"content": "done"}}]}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    for configure in (False, True):
+        if configure:
+            await _configure(databases)
+        offered.clear()
+        run_id = await create_run(databases, ["10.0.0.7"], dry_run=False, entry_agent="sinverguenza")
+        await run_agent(databases, run_id)
+        assert offered and "list_inspect_targets" in offered[0]
+        assert ("virustotal_lookup" in offered[0]) is configure

@@ -144,7 +144,8 @@ function PoolCheckbox({ checked, onChange }: { checked: boolean; onChange: (valu
       </label>
       <p className="mt-1 text-xs text-fg-subtle">
         Agents set to use the pool (on each agent's page) may try this credential on hosts that have no integration of
-        their own. Off by default. SSH credentials are tried for SSH, basic-auth for WinRM, API tokens for Proxmox.
+        their own. Off by default. SSH credentials are tried for SSH, basic-auth for WinRM, API tokens for Proxmox,
+        and basic-auth or a bearer token over HTTP.
       </p>
     </div>
   )

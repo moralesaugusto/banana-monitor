@@ -28,6 +28,11 @@ def _patch(
 
     monkeypatch.setattr("app.llm.connection_check.list_models", fake_models)
     monkeypatch.setattr("app.llm.connection_check.call_chat_completions", fake_chat)
+
+    async def no_context_report(base_url: str, model: str) -> None:
+        return None
+
+    monkeypatch.setattr("app.llm.connection_check._check_context", no_context_report)
     return keys
 
 

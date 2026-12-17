@@ -28,11 +28,11 @@ describe('Sidebar', () => {
 
   it('shows five sections and opens the one you click', async () => {
     renderSidebar()
-    expect(links()).toEqual(['/', '/devices', '/alerts', '/ai/workflow', '/system'])
+    expect(links()).toEqual(['/', '/devices', '/reports', '/ai/workflow', '/system'])
 
     await userEvent.click(screen.getByRole('link', { name: 'Network' }))
     expect(links()).toEqual([
-      '/', '/devices', '/devices', '/services', '/discovery', '/network-map', '/networks', '/alerts', '/ai/workflow', '/system',
+      '/', '/devices', '/devices', '/services', '/discovery', '/network-map', '/networks', '/reports', '/ai/workflow', '/system',
     ])
     expect(screen.getByRole('link', { name: 'Devices' })).toHaveAttribute('aria-current', 'page')
   })
@@ -64,6 +64,6 @@ describe('Sidebar', () => {
 
   it('is one icon per section when collapsed', () => {
     renderSidebar('/devices', true)
-    expect(links()).toEqual(['/', '/devices', '/alerts', '/ai/workflow', '/system'])
+    expect(links()).toEqual(['/', '/devices', '/reports', '/ai/workflow', '/system'])
   })
 })

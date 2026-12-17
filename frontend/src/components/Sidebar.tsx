@@ -57,12 +57,12 @@ const SECTIONS: NavSection[] = [
     ],
   },
   {
-    label: 'Alerts',
-    icon: AlertsIcon,
+    label: 'Reports',
+    icon: ReportsIcon,
     pages: [
+      { to: '/reports', label: 'Reports', icon: ReportsIcon },
       { to: '/alerts', label: 'Alerts', icon: AlertsIcon },
       { to: '/events', label: 'Events', icon: EventsIcon },
-      { to: '/reports', label: 'Reports', icon: ReportsIcon },
     ],
   },
   {

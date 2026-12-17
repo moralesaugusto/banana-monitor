@@ -16,7 +16,7 @@ from app.db.session import get_databases
 from app.discovery.network_scanner import run_discovery_for_all_networks
 from app.discovery.scan_status import get_scan_status_registry
 from app.domain.bootstrap import ensure_default_discovery_settings
-from app.domain.models import AiAgent, DiscoverySettings
+from app.domain.models import AiAgent, DiscoverySettings, Integration
 from app.llm.agent import running_run_id
 from app.llm.agent_tools import WEB_TOOL_NAMES
 from app.maintenance import reset_everything
@@ -57,9 +57,21 @@ async def set_internet_access(payload: InternetAccessUpdate, session: AppSession
 async def _internet_access(session: AppSession) -> InternetAccess:
     settings = await ensure_default_discovery_settings(session)
     agents = await session.scalars(select(AiAgent).where(AiAgent.enabled).order_by(AiAgent.id))
+    # virustotal_lookup is ticked for the investigator by default but is dormant until a VirusTotal key
+    # exists (orchestrator gates it the same way), so it only counts as internet access once one is saved.
+    web_tools = set(WEB_TOOL_NAMES)
+    vt_key = await session.scalar(
+        select(Integration.id).where(
+            Integration.integration_type == "virustotal",
+            Integration.enabled,
+            Integration.credential_id.is_not(None),
+        )
+    )
+    if vt_key is None:
+        web_tools.discard("virustotal_lookup")
     return InternetAccess(
         blocked=settings.agent_internet_blocked,
-        agents=[a.name for a in agents if WEB_TOOL_NAMES & set(a.enabled_tools)],
+        agents=[a.name for a in agents if web_tools & set(a.enabled_tools)],
     )
 
 

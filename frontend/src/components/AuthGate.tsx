@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { errorDetail, useLogin, useMe } from '../api/auth'
 import { BananaLogo } from './BananaLogo'
 import { LockIcon, UserIcon } from './icons'
@@ -96,6 +96,12 @@ function LoginForm() {
 /** Shows the app only to a signed-in user who has already replaced the default password. */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { data: me, isLoading, isError } = useMe()
+  const firstSignIn = me?.must_change_password ?? false
+  // The first sign-in continues in the setup wizard: the app's router starts at this address once the
+  // default password is replaced.
+  useEffect(() => {
+    if (firstSignIn) window.history.replaceState(null, '', '/setup')
+  }, [firstSignIn])
 
   if (isLoading) return <Centered><p className="text-sm text-fg-muted">Loading…</p></Centered>
   if (isError) return <Centered><p className="text-sm text-red-600">Cannot reach the server.</p></Centered>

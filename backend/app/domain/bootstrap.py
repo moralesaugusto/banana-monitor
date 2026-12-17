@@ -224,7 +224,7 @@ def security_agents() -> list[AiAgent]:
             "Security investigator",
             "Investigates security incidents on hosts, read-only; forensics and VirusTotal lookups included",
             SINVERGUENZA_PROMPT,
-            [*_INSPECTION_TOOLS, "http_inspect", "submit_http_form", "record_finding"],
+            [*_INSPECTION_TOOLS, "http_inspect", "submit_http_form", "record_finding", "virustotal_lookup"],
             45,  # a real investigation (list targets, http_inspect, ssh_readonly, file reads) ran past 25
         ),
     ]

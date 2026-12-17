@@ -26,7 +26,7 @@ from app.db.session import Databases
 from app.discovery.network_scanner import MAX_HOSTS_PER_SCAN, host_count, scan_cidr
 from app.discovery.service import DiscoveredServiceStore, DiscoveryService
 from app.domain.bootstrap import ensure_default_ai_mode_settings, ensure_default_discovery_settings
-from app.domain.enums import ServiceType
+from app.domain.enums import CredentialType, ServiceType
 from app.domain.models import (
     FINDING_KINDS,
     FINDING_SEVERITIES,
@@ -41,6 +41,7 @@ from app.domain.models import (
 )
 from app.knowledge import service as knowledge_service
 from app.llm import host_facts
+from app.llm.credential_pool import resolve_http
 from app.llm.inspect_tools import HANDLERS as _INSPECT_HANDLERS
 from app.llm.inspect_tools import INSPECT_TOOL_NAMES, MUTATING_TOOLS
 from app.llm.inspect_tools import SCHEMAS as _INSPECT_SCHEMAS
@@ -894,7 +895,10 @@ TOOL_SCHEMAS.extend(
                     "fields become a form-encoded body. For a raw body (e.g. JSON) use body instead of "
                     "fields and set Content-Type via headers - fields and body are mutually exclusive. Only "
                     "targets inside a configured Network or loopback are allowed, same as run_nmap/run_nc. "
-                    "Certificates are not validated (home services often self-sign)."
+                    "Certificates are not validated (home services often self-sign). Set "
+                    "use_stored_credentials to have the harness try stored basic-auth and bearer "
+                    "credentials for this host (from the agent pool / network bindings) and report "
+                    "which label was accepted - you never see or supply the secret."
                 ),
                 "parameters": {
                     "type": "object",
@@ -917,6 +921,13 @@ TOOL_SCHEMAS.extend(
                         "headers": {"type": "object", "description": "Optional extra request headers"},
                         "tls": {"type": "boolean", "description": "Use https instead of http"},
                         "follow_redirects": {"type": "boolean"},
+                        "use_stored_credentials": {
+                            "type": "boolean",
+                            "description": (
+                                "Try stored basic-auth/bearer credentials for this host and report "
+                                "the label that was accepted (not 401/403). No credential guessing."
+                            ),
+                        },
                     },
                     "required": ["target", "port", "method"],
                 },
@@ -1048,7 +1059,25 @@ _FORM_HIDDEN_HEADERS = {"set-cookie", "authorization", "proxy-authorization"}
 _HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")
 
 
-async def submit_http_form(databases: Databases, arguments: dict[str, Any]) -> Any:
+def _http_auth(
+    credential_type: CredentialType, secret: dict[str, Any]
+) -> tuple[Any, dict[str, str]] | None:
+    """An httpx (auth, extra-headers) pair for a stored secret, or None if it can't form one (e.g. a
+    Proxmox token whose shape is token_id/token_secret, not a plain bearer token)."""
+    if credential_type == CredentialType.BASIC_AUTH:
+        username, password = secret.get("username"), secret.get("password")
+        if username and password is not None:
+            return (str(username), str(password)), {}
+    elif credential_type == CredentialType.API_TOKEN:
+        token = secret.get("token")
+        if token:
+            return None, {"Authorization": f"Bearer {token}"}
+    return None
+
+
+async def submit_http_form(
+    databases: Databases, arguments: dict[str, Any], *, agent_name: str | None = None
+) -> Any:
     ip, _, in_scope = await _validate_target(databases, str(arguments.get("target", "")))
     try:
         port = int(arguments["port"])
@@ -1081,23 +1110,47 @@ async def submit_http_form(databases: Databases, arguments: dict[str, Any]) -> A
     params = fields if method == "GET" and fields else None
     data = fields if method != "GET" and fields else None
 
-    try:
-        async with httpx.AsyncClient(
-            verify=False, timeout=FORM_SUBMIT_TIMEOUT_SECONDS, follow_redirects=follow
-        ) as client:
-            response = await client.request(
-                method, url, params=params, data=data, content=body, headers=headers
-            )
-    except httpx.HTTPError as exc:
-        raise AgentToolError(f"form submission failed: {type(exc).__name__}: {exc}") from exc
+    async def send(auth: Any, extra_headers: dict[str, str]) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(
+                verify=False, timeout=FORM_SUBMIT_TIMEOUT_SECONDS, follow_redirects=follow
+            ) as client:
+                return await client.request(
+                    method, url, params=params, data=data, content=body,
+                    headers={**headers, **extra_headers}, auth=auth,
+                )
+        except httpx.HTTPError as exc:
+            raise AgentToolError(f"form submission failed: {type(exc).__name__}: {exc}") from exc
 
-    return {
-        "url": str(response.url),
-        "status": response.status_code,
-        "headers": {k: v for k, v in response.headers.items() if k.lower() not in _FORM_HIDDEN_HEADERS},
-        "body": _truncate(response.text),
-        **_scope_note(ip, in_scope),
-    }
+    def result(response: httpx.Response, extra: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "url": str(response.url),
+            "status": response.status_code,
+            "headers": {
+                k: v for k, v in response.headers.items() if k.lower() not in _FORM_HIDDEN_HEADERS
+            },
+            "body": _truncate(response.text),
+            **extra,
+            **_scope_note(ip, in_scope),
+        }
+
+    if not arguments.get("use_stored_credentials"):
+        return result(await send(None, {}), {})
+
+    async def attempt(credential_type: CredentialType, secret: dict[str, Any]) -> tuple[str, Any]:
+        built = _http_auth(credential_type, secret)
+        if built is None:
+            return "skip", None
+        auth, extra_headers = built
+        response = await send(auth, extra_headers)
+        if response.status_code in (401, 403):
+            return "rejected", None
+        return "accepted", response
+
+    label, source, response = await resolve_http(
+        databases, agent_name, ip, port, attempt, mutating=method not in ("GET", "HEAD")
+    )
+    return result(response, {"credential": label, "credential_source": source})
 
 
 _HANDLERS = {
@@ -1180,4 +1233,6 @@ async def dispatch(
         return await add_knowledge_entry(databases, arguments, agent_name=agent_name)
     if name in INSPECT_TOOL_NAMES:
         return await _INSPECT_HANDLERS[name](databases, arguments, agent_name=agent_name)
+    if name == "submit_http_form":
+        return await submit_http_form(databases, arguments, agent_name=agent_name)
     return await handler(databases, arguments)
