@@ -1,8 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useAiModeSettings, useAiStatus, useListModels, useUpdateAiModeSettings, useUpdateSchedule } from '../api/aiMode'
+import {
+  useAiModeSettings,
+  useAiStatus,
+  useListModels,
+  useUpdateAiModeSettings,
+  useUpdateSchedule,
+  type AiModeSettings,
+} from '../api/aiMode'
 import { useAlertRules, useCreateAlertRule, type AlertRuleCreate } from '../api/alerts'
+import { useAssistantConfig, useUpdateAssistantConfig, type AssistantConfigUpdate } from '../api/assistant'
 import { useCreateCredential } from '../api/credentials'
 import { useDevices } from '../api/devices'
 import {
@@ -13,14 +21,13 @@ import {
 } from '../api/discovery'
 import { useCreateIntegration, useIntegrations, useIntegrationTypes } from '../api/integrations'
 import { useCreateNetwork, useNetworks, useNetworkSuggestions, useScanStatus } from '../api/networks'
-import { useSshHostKeys } from '../api/sshHostKeys'
+import { useApproveSshHostKey, useSshHostKeys } from '../api/sshHostKeys'
 import { useDiscoverySettings, useScanAll, useScanOverview, useUpdateDiscoverySettings } from '../api/system'
 import type { Network } from '../api/types'
 import { Badge } from '../components/Badge'
 import { Card } from '../components/Card'
 import { PageHeader } from '../components/PageHeader'
 import { SchemaFieldsForm } from '../components/SchemaForm'
-import { SshHostKeysCard } from '../components/SshHostKeysCard'
 import { TelegramCard } from '../components/TelegramCard'
 import { credentialTypeFor } from '../lib/credentialTypes'
 import { formatPause } from '../lib/format'
@@ -223,10 +230,18 @@ function ScanRow({ network }: { network: Network }) {
   )
 }
 
-/** Starts a scan of every network, and refreshes what a scan can change while one runs and once it ends. */
+/**
+ * Starts a scan of every network, and refreshes what a scan can change while one runs and once it ends.
+ * The wizard trusts SSH host keys on first use, so a new installation can log in to its hosts in the
+ * first scan: it turns approval off and approves keys still waiting from an earlier scan.
+ */
 function ScanButton({ label }: { label: string }) {
   const queryClient = useQueryClient()
   const scanAll = useScanAll()
+  const { data: discovery } = useDiscoverySettings()
+  const updateDiscovery = useUpdateDiscoverySettings()
+  const { data: hostKeys } = useSshHostKeys()
+  const approve = useApproveSshHostKey()
   const { data: overview } = useScanOverview()
   const { data: networks } = useNetworks()
   const scanning = overview?.scanning ?? false
@@ -238,19 +253,24 @@ function ScanButton({ label }: { label: string }) {
     }
   }, [queryClient, scanning, scanned])
 
+  async function scan() {
+    if (discovery?.ssh_hostkey_approval !== false) await updateDiscovery.mutateAsync({ ssh_hostkey_approval: false })
+    for (const key of hostKeys ?? []) if (!key.approved) await approve.mutateAsync(key.id)
+    await scanAll.mutateAsync()
+    await queryClient.invalidateQueries({ queryKey: ['networks'] })
+  }
+
   return (
     <div>
       <button
         type="button"
         className={primaryButtonClasses}
-        disabled={scanning || scanAll.isPending || !networks?.length}
-        onClick={() =>
-          scanAll.mutate(undefined, { onSuccess: () => queryClient.invalidateQueries({ queryKey: ['networks'] }) })
-        }
+        disabled={scanning || scanAll.isPending || updateDiscovery.isPending || approve.isPending || !networks?.length}
+        onClick={() => scan().catch(() => {}) /* shown below from the mutations */}
       >
         {scanning ? 'Scanning…' : label}
       </button>
-      <ErrorText error={scanAll.error} />
+      <ErrorText error={updateDiscovery.error ?? approve.error ?? scanAll.error} />
     </div>
   )
 }
@@ -272,13 +292,16 @@ function ScanStep() {
       <p className="text-sm">
         {found} {found === 1 ? 'device' : 'devices'} found so far.
       </p>
+      <p className="text-sm text-fg-muted">
+        Banana trusts the SSH key of each host the first time it sees it, so it can log in right away. To approve every new
+        key yourself instead, turn on SSH host key approval in Settings &gt; General.
+      </p>
     </StepCard>
   )
 }
 
 function ReviewStep() {
   const { data: candidates } = useDiscoveredCandidates()
-  const { data: hostKeys } = useSshHostKeys()
   const { data: discovery } = useDiscoverySettings()
   const accept = useAcceptService()
   const [picks, setPicks] = useState<Record<number, boolean>>({})
@@ -345,13 +368,6 @@ function ReviewStep() {
         )}
         <ErrorText error={accept.error} />
       </StepCard>
-      <SshHostKeysCard />
-      {hostKeys && hostKeys.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <ScanButton label="Scan again" />
-          <span className="text-sm text-fg-muted">Scan again after approving keys, so Banana can log in to those hosts.</span>
-        </div>
-      )}
     </>
   )
 }
@@ -400,6 +416,7 @@ const STARTER_RULES: { rule: AlertRuleCreate; text: string; preselected: boolean
 ]
 
 function AlertsStep() {
+  const [, setParams] = useSearchParams()
   const { data: rules } = useAlertRules()
   const create = useCreateAlertRule()
   const [picks, setPicks] = useState<Record<string, boolean>>({})
@@ -448,6 +465,13 @@ function AlertsStep() {
           </button>
         )}
         <ErrorText error={create.error} />
+        <button
+          type="button"
+          className="self-start text-sm font-medium text-accent-strong hover:underline"
+          onClick={() => setParams({ step: 'ai' })}
+        >
+          Skip this step
+        </button>
       </StepCard>
       <div className="mt-4">
         <TelegramCard />
@@ -456,13 +480,48 @@ function AlertsStep() {
   )
 }
 
+/** The chat assistant has its own connection; this points it at the agents' model so the chat works too. */
+function assistantFromAgents(settings: AiModeSettings): AssistantConfigUpdate {
+  return {
+    provider: settings.llm_provider,
+    base_url: settings.llm_base_url,
+    model: settings.llm_model,
+    credential_id: settings.llm_credential_id,
+    llm_timeout_seconds: settings.llm_call_timeout_seconds,
+  }
+}
+
+function ChatAssistantOption({ settings }: { settings: AiModeSettings }) {
+  const { data: chat } = useAssistantConfig()
+  const update = useUpdateAssistantConfig()
+  if (!chat) return null
+  const same =
+    chat.provider === settings.llm_provider && chat.base_url === settings.llm_base_url && chat.model === settings.llm_model
+  if (same) return <p className="text-sm text-fg-muted">The chat assistant uses the same model.</p>
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        className={`${secondaryButtonClasses} self-start`}
+        disabled={update.isPending}
+        onClick={() => update.mutate(assistantFromAgents(settings))}
+      >
+        Use {settings.llm_model} for the chat assistant too
+      </button>
+      <ErrorText error={update.error} />
+    </div>
+  )
+}
+
 function AiStep() {
   const { data: settings } = useAiModeSettings()
   const update = useUpdateAiModeSettings()
+  const updateChat = useUpdateAssistantConfig()
   const list = useListModels()
   const [urlEdit, setUrl] = useState<string | null>(null)
   const [modelEdit, setModel] = useState<string | null>(null)
   const [apiKey, setApiKey] = useState('')
+  const [chatToo, setChatToo] = useState(true)
   const createCredential = useCreateCredential()
   if (!settings) return null
 
@@ -480,6 +539,7 @@ function AiStep() {
             Open AI settings
           </Link>
         </p>
+        <ChatAssistantOption settings={settings} />
       </StepCard>
     )
   }
@@ -497,13 +557,14 @@ function AiStep() {
           secret: { token: apiKey },
         })
       : null
-    await update.mutateAsync({
+    const saved = await update.mutateAsync({
       enabled: true,
       llm_base_url: url,
       llm_model: model,
       // Blank keeps the key saved for this same server, and means no key for a different one.
       llm_credential_id: credential?.id ?? (url === settings.llm_base_url ? settings.llm_credential_id : null),
     })
+    if (chatToo) await updateChat.mutateAsync(assistantFromAgents(saved))
   }
 
   return (
@@ -562,19 +623,76 @@ function AiStep() {
           <button
             type="button"
             className={primaryButtonClasses}
-            disabled={update.isPending || createCredential.isPending}
+            disabled={update.isPending || createCredential.isPending || updateChat.isPending}
             onClick={() => turnOn().catch(() => {}) /* shown below from the mutations */}
           >
             Turn on AI Mode
           </button>
         </div>
       )}
-      <ErrorText error={createCredential.error ?? update.error} />
+      {models.length > 0 && (
+        <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-1" checked={chatToo} onChange={(e) => setChatToo(e.target.checked)} />
+          <span>
+            Also use this model for the chat assistant
+            <span className="block text-fg-muted">
+              The chat button at the bottom right then answers questions about your network. It can only read until you
+              give it full access in Settings &gt; AI &gt; Chat assistant.
+            </span>
+          </span>
+        </label>
+      )}
+      <ErrorText error={createCredential.error ?? update.error ?? updateChat.error} />
     </StepCard>
   )
 }
 
 const PAUSES = [3600, 6 * 3600, 12 * 3600, 24 * 3600]
+
+const linkClasses = 'font-medium text-accent-strong hover:underline'
+
+function WhatHappensNext({ hosted }: { hosted: boolean }) {
+  return (
+    <div className="max-w-2xl rounded-control border border-line p-3 text-sm">
+      <p className="font-medium">What happens next</p>
+      <p className="mt-1 text-fg-muted">
+        The AI agents start discovering and assessing your system, following the settings you chose. Finishing takes you
+        to Overview, where a tile shows their settings and health.
+      </p>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-fg-muted">
+        <li>
+          Follow their work in{' '}
+          <Link to="/ai/workflow" className={linkClasses}>
+            AI &gt; Workflow
+          </Link>
+          .
+        </li>
+        <li>
+          Read what they found in{' '}
+          <Link to="/reports" className={linkClasses}>
+            Reports
+          </Link>
+          .
+        </li>
+        <li>
+          See the status of a run, message by message, in{' '}
+          <Link to="/ai/bus" className={linkClasses}>
+            AI &gt; Advanced &gt; Bus
+          </Link>
+          .
+        </li>
+        <li>
+          {hosted ? 'See what the runs actually cost in ' : 'See how fast your local model answers in '}
+          <Link to={`/ai/config?tab=${hosted ? 'cost' : 'performance'}`} className={linkClasses}>
+            Settings &gt; AI &gt; {hosted ? 'Cost' : 'Performance'}
+          </Link>
+          .
+        </li>
+        <li>Ask Banana about your network with the chat button at the bottom right.</li>
+      </ul>
+    </div>
+  )
+}
 
 /** The last step: switches the agents and their loop on together, so a new installation starts working by itself. */
 function StartStep() {
@@ -602,7 +720,7 @@ function StartStep() {
       if (!workflowOn) await updateSettings.mutateAsync({ enabled: false })
     }
     await dismiss.mutateAsync({ setup_dismissed: true })
-    navigate(workflowOn ? '/ai/workflow' : '/')
+    navigate('/')
   }
 
   return (
@@ -685,6 +803,7 @@ function StartStep() {
           continues with the devices that are left. Change all of this later on the AI Workflow page and in AI settings.
         </p>
       )}
+      {workflowOn && <WhatHappensNext hosted={hosted} />}
       <button
         type="button"
         className={`${primaryButtonClasses} self-start`}

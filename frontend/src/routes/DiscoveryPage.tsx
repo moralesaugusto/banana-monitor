@@ -124,18 +124,32 @@ function AutoAcceptToggle() {
   const update = useUpdateDiscoverySettings()
   if (!settings) return null
   return (
-    <label
-      className="mt-4 flex items-center gap-2 text-sm"
-      title="New services are monitored as soon as they are seen, without waiting for review. Ignored services stay ignored."
-    >
-      <input
-        type="checkbox"
-        checked={settings.auto_accept_services}
-        disabled={update.isPending}
-        onChange={(e) => update.mutate({ auto_accept_services: e.target.checked })}
-      />
-      Automatically monitor services as they are discovered
-    </label>
+    <div className="mt-4 flex flex-col gap-2 text-sm">
+      <label
+        className="flex items-center gap-2"
+        title="New services are monitored as soon as they are seen, without waiting for review. Ignored services stay ignored."
+      >
+        <input
+          type="checkbox"
+          checked={settings.auto_accept_services}
+          disabled={update.isPending}
+          onChange={(e) => update.mutate({ auto_accept_services: e.target.checked })}
+        />
+        Automatically monitor services as they are discovered
+      </label>
+      <label
+        className="flex items-center gap-2"
+        title="Trusts the SSH key of a host the first time Banana sees it, so it can log in without waiting for your approval. A changed key is handled by the re-pin setting in Settings > General."
+      >
+        <input
+          type="checkbox"
+          checked={!settings.ssh_hostkey_approval}
+          disabled={update.isPending}
+          onChange={(e) => update.mutate({ ssh_hostkey_approval: !e.target.checked })}
+        />
+        Automatically approve SSH host keys
+      </label>
+    </div>
   )
 }
 

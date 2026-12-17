@@ -190,4 +190,35 @@ describe('OverviewPage', () => {
     await waitFor(() => expect(screen.queryByText('Set up Banana')).not.toBeInTheDocument())
     expect(sent).toEqual({ setup_dismissed: true })
   })
+
+  it.each([
+    [{ enabled: false }, {}, 'Off', /switched off/],
+    [{ enabled: true }, {}, 'No run yet', /have not run yet/],
+    [{ enabled: true }, { run: { id: 2, paused: false }, agents: [{ state: 'working' }, { state: 'waiting' }] }, 'Running', /1 agent working/],
+    [{ enabled: true }, { last_run: { status: 'error', error: 'Model server unreachable' } }, 'Last run failed', /Model server unreachable/],
+    [{ enabled: true }, { last_run: { status: 'done', started_at: '2026-12-17T10:00:00Z', finished_at: '2026-12-17T10:20:00Z' } }, 'Healthy', /last run finished/],
+  ])('shows the AI agents tile below the network overview: %o %o', async (settings, status, label, detail) => {
+    mockDashboard()
+    server.use(
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ llm_provider: 'ollama', llm_model: 'qwen', ...settings })),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({
+          ai_enabled: settings.enabled,
+          run: null,
+          last_run: null,
+          agents: [],
+          schedule: { schedule_enabled: true, schedule_interval_seconds: 3600, next_run_at: null },
+          ...status,
+        }),
+      ),
+    )
+    renderPage()
+    expect(await screen.findByText('AI agents')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText(detail)).toBeInTheDocument()
+    if (settings.enabled) {
+      expect(screen.getByText('On, 1 hour between runs')).toBeInTheDocument()
+      expect(screen.getByText('qwen')).toBeInTheDocument()
+    }
+  })
 })

@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom'
+import { useAiModeSettings, useAiStatus } from '../api/aiMode'
 import { useDevices } from '../api/devices'
 import { type Attention, type HealthBucket, type StatusCounts, useHealthTrend, useOverview } from '../api/overview'
 import { useServices } from '../api/services'
 import { useDiscoverySettings, useUpdateDiscoverySettings } from '../api/system'
 import { AlertStateBadge } from '../components/AlertStateBadge'
+import { Badge, type BadgeTone } from '../components/Badge'
 import { Card } from '../components/Card'
 import { HealthGauge, HealthRadar } from '../components/HealthGauge'
 import {
@@ -15,6 +17,7 @@ import {
 import { PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
 import { SummaryTile } from '../components/SummaryTile'
+import { formatPause } from '../lib/format'
 import { useDoneSteps } from '../lib/setupSteps'
 
 type Overview = NonNullable<ReturnType<typeof useOverview>['data']>
@@ -132,6 +135,64 @@ function SetupOffer() {
 }
 
 /** What waits for a human, each with the one button that deals with it. Hidden when nothing does. */
+/** The agents' settings and how their runs are going, from the same status the AI Workflow page polls. */
+function AiTile() {
+  const { data: settings } = useAiModeSettings()
+  const { data: status } = useAiStatus()
+  if (!settings || !status) return null
+
+  const { run, last_run: last, schedule } = status
+  const working = status.agents.filter((a) => a.state === 'working').length
+  const [tone, label, detail]: [BadgeTone, string, string] = !settings.enabled
+    ? ['neutral', 'Off', 'The AI agents are switched off. Monitoring and alerts work without them.']
+    : run
+      ? run.paused
+        ? ['warn', 'Paused', 'A run is paused and waits for you on the AI Workflow page.']
+        : ['info', 'Running', `A run is in progress, ${working} ${working === 1 ? 'agent' : 'agents'} working now.`]
+      : last?.status === 'error'
+        ? ['bad', 'Last run failed', last.error ?? 'The last run ended with an error.']
+        : last
+          ? ['ok', 'Healthy', `The last run finished ${new Date(last.finished_at ?? last.started_at).toLocaleString()}.`]
+          : ['neutral', 'No run yet', 'The agents have not run yet.']
+
+  return (
+    <Card className="p-4">
+      <h2 className="mb-3 flex items-center justify-between text-base font-medium">
+        AI agents
+        <Badge tone={tone}>{label}</Badge>
+      </h2>
+      <p className="text-sm text-fg-muted">{detail}</p>
+      {settings.enabled && (
+        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-fg-muted">Model</dt>
+          <dd className="truncate">
+            {settings.llm_model} <span className="text-fg-subtle">({settings.llm_provider === 'openrouter' ? 'OpenRouter' : 'local'})</span>
+          </dd>
+          <dt className="text-fg-muted">Loop trigger</dt>
+          <dd>{schedule.schedule_enabled ? `On, ${formatPause(schedule.schedule_interval_seconds)} between runs` : 'Off'}</dd>
+          {schedule.schedule_enabled && schedule.next_run_at && !run && (
+            <>
+              <dt className="text-fg-muted">Next run</dt>
+              <dd>{new Date(schedule.next_run_at).toLocaleString()}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <Link to="/ai/workflow" className="text-fg-muted hover:text-accent-strong">
+          Workflow ›
+        </Link>
+        <Link to="/reports" className="text-fg-muted hover:text-accent-strong">
+          Reports ›
+        </Link>
+        <Link to="/ai/config" className="text-fg-muted hover:text-accent-strong">
+          Settings ›
+        </Link>
+      </div>
+    </Card>
+  )
+}
+
 function AttentionList({ attention }: { attention: Attention }) {
   const { services_to_review: toReview, approvals, failed_run_id: failedRun, alerts_missing: alertsMissing } = attention
   const items = [
@@ -245,15 +306,18 @@ function Dashboard({ data }: { data: Overview }) {
         </div>
       </Card>
 
-      <Card className="self-start p-4 lg:col-span-2">
-        <h2 className="mb-3 text-base font-medium">Network overview</h2>
-        <div className="grid grid-cols-2 gap-4">
-          <SummaryTile icon={<DevicesIcon className="h-5 w-5" />} label="Devices" value={data.devices.up + data.devices.down + data.devices.degraded + data.devices.unknown} />
-          <SummaryTile icon={<ServicesIcon className="h-5 w-5" />} label="Services" value={data.services.up + data.services.down + data.services.degraded + data.services.unknown} />
-          <SummaryTile icon={<IntegrationsIcon className="h-5 w-5" />} label="Integrations" value={integrationTotal} tone={data.integrations_error > 0 ? 'bad' : 'neutral'} />
-          <SummaryTile icon={<AlertsIcon className="h-5 w-5" />} label="Firing" value={firing.length} tone={firing.length > 0 ? 'bad' : 'ok'} />
-        </div>
-      </Card>
+      <div className="flex flex-col gap-4 self-start lg:col-span-2">
+        <Card className="p-4">
+          <h2 className="mb-3 text-base font-medium">Network overview</h2>
+          <div className="grid grid-cols-2 gap-4">
+            <SummaryTile icon={<DevicesIcon className="h-5 w-5" />} label="Devices" value={data.devices.up + data.devices.down + data.devices.degraded + data.devices.unknown} />
+            <SummaryTile icon={<ServicesIcon className="h-5 w-5" />} label="Services" value={data.services.up + data.services.down + data.services.degraded + data.services.unknown} />
+            <SummaryTile icon={<IntegrationsIcon className="h-5 w-5" />} label="Integrations" value={integrationTotal} tone={data.integrations_error > 0 ? 'bad' : 'neutral'} />
+            <SummaryTile icon={<AlertsIcon className="h-5 w-5" />} label="Firing" value={firing.length} tone={firing.length > 0 ? 'bad' : 'ok'} />
+          </div>
+        </Card>
+        <AiTile />
+      </div>
 
       <Panel title="24h health trend" className="lg:col-span-4">
         <div className="flex flex-col gap-2">

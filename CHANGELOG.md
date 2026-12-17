@@ -6,6 +6,8 @@ What changed in each release, in short. The newest is first.
 
 - Agents can test whether your stored HTTP credentials still work: they try a host's saved basic-auth and bearer credentials and report which one was accepted, never the secret.
 - New installations monitor discovered services automatically (failing web pages still wait for review), and the setup wizard opens by itself the first time.
+- The setup wizard trusts each host's SSH key the first time it sees it, so Banana logs in on the first scan, and it can switch on the chat assistant with the agents' model. Its last screen shows where to follow the agents. The Discovery page has a tick box for automatic SSH key approval.
+- Overview shows the AI agents' settings and health, and the chat assistant introduces itself as Banana.
 - The Security investigator uses VirusTotal by default once a key is saved. The "Alerts" menu is now "Reports".
 - Warns when your local model's context window is under 65,536 tokens, which would silently cut long agent conversations.
 - Security: agents can no longer open files named after a password, secret or token, or `.env` files.

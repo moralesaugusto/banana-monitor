@@ -134,7 +134,8 @@ describe('SetupPage', () => {
     ['with an API key, stored as a credential', 'sk-local', 'sk-local', 12],
   ])('turns on AI Mode %s', async (_case, typed, sentKey, credentialId) => {
     let listed: Record<string, unknown> = {}
-    let saved: unknown
+    let saved: Record<string, unknown> = {}
+    let chat: unknown
     const created: unknown[] = []
     server.use(
       http.post('/api/ai-mode/models', async ({ request }) => {
@@ -146,8 +147,13 @@ describe('SetupPage', () => {
         return HttpResponse.json({ id: 12 }, { status: 201 })
       }),
       http.put('/api/ai-mode/settings', async ({ request }) => {
-        saved = await request.json()
-        return HttpResponse.json({})
+        saved = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...saved, llm_provider: 'ollama', llm_call_timeout_seconds: 300 })
+      }),
+      http.get('/api/assistant/config', () => HttpResponse.json({ provider: 'ollama', base_url: 'x', model: 'y' })),
+      http.put('/api/assistant/config', async ({ request }) => {
+        chat = await request.json()
+        return HttpResponse.json(chat as object)
       }),
     )
     renderStep('ai')
@@ -167,6 +173,106 @@ describe('SetupPage', () => {
     )
     expect(listed.api_key).toBe(sentKey)
     expect(created).toHaveLength(typed ? 1 : 0)
+    await waitFor(() =>
+      expect(chat).toEqual({
+        provider: 'ollama',
+        base_url: 'http://gpu:8080/v1',
+        model: 'qwen',
+        credential_id: credentialId,
+        llm_timeout_seconds: 300,
+      }),
+    )
+  })
+
+  it('leaves the chat assistant alone when its box is unticked', async () => {
+    let chat: unknown
+    server.use(
+      http.post('/api/ai-mode/models', () => HttpResponse.json({ base_url: 'x', models: ['qwen'] })),
+      http.put('/api/ai-mode/settings', () => HttpResponse.json({ enabled: true, llm_provider: 'ollama', llm_model: 'qwen' })),
+      http.get('/api/assistant/config', () => HttpResponse.json({ provider: 'ollama', base_url: 'x', model: 'y' })),
+      http.put('/api/assistant/config', async ({ request }) => {
+        chat = await request.json()
+        return HttpResponse.json(chat as object)
+      }),
+    )
+    renderStep('ai')
+    await userEvent.click(await screen.findByRole('button', { name: 'Check connection' }))
+    await userEvent.click(await screen.findByLabelText(/Also use this model for the chat assistant/))
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on AI Mode' }))
+    expect(await screen.findByText(/AI Mode is already configured with qwen/)).toBeInTheDocument()
+    expect(chat).toBeUndefined()
+  })
+
+  it('points the chat assistant at the model the agents already use', async () => {
+    let chat: unknown
+    server.use(
+      http.get('/api/ai-mode/settings', () =>
+        HttpResponse.json({
+          enabled: true,
+          llm_provider: 'openrouter',
+          llm_base_url: 'https://openrouter.ai/api/v1',
+          llm_model: 'qwen',
+          llm_credential_id: 3,
+          llm_call_timeout_seconds: 120,
+        }),
+      ),
+      http.get('/api/assistant/config', () =>
+        HttpResponse.json({ provider: 'ollama', base_url: 'http://localhost:11434/v1', model: 'a' }),
+      ),
+      http.put('/api/assistant/config', async ({ request }) => {
+        chat = await request.json()
+        return HttpResponse.json({ provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'qwen' })
+      }),
+    )
+    renderStep('ai')
+    await userEvent.click(await screen.findByRole('button', { name: 'Use qwen for the chat assistant too' }))
+    expect(await screen.findByText('The chat assistant uses the same model.')).toBeInTheDocument()
+    expect(chat).toEqual({
+      provider: 'openrouter',
+      base_url: 'https://openrouter.ai/api/v1',
+      model: 'qwen',
+      credential_id: 3,
+      llm_timeout_seconds: 120,
+    })
+  })
+
+  it('trusts SSH host keys on first use when it scans, approving keys still waiting', async () => {
+    const calls: string[] = []
+    server.use(
+      http.get('/api/networks', () => HttpResponse.json([{ id: 1, name: 'Home', cidr: '10.0.0.0/24' }])),
+      http.get('/api/networks/1/scan-status', () => HttpResponse.json({ status: 'idle', scanned_hosts: 0, total_hosts: 0 })),
+      http.get('/api/system/scan-status', () => HttpResponse.json({ scanning: false, total_hosts: 0, scanned_hosts: 0 })),
+      http.get('/api/system/discovery-settings', () => HttpResponse.json({ ssh_hostkey_approval: true })),
+      http.get('/api/ssh-host-keys', () =>
+        HttpResponse.json([
+          { id: 1, approved: true },
+          { id: 2, approved: false },
+        ]),
+      ),
+      http.put('/api/system/discovery-settings', async ({ request }) => {
+        calls.push(`settings ${JSON.stringify(await request.json())}`)
+        return HttpResponse.json({ ssh_hostkey_approval: false })
+      }),
+      http.post('/api/ssh-host-keys/:id/approve', ({ params }) => {
+        calls.push(`approve ${params.id}`)
+        return HttpResponse.json({})
+      }),
+      http.post('/api/system/scan-all', () => {
+        calls.push('scan')
+        return HttpResponse.json({ status: 'started' })
+      }),
+    )
+    renderStep('scan')
+    await screen.findByText(/Not scanned yet|Home/)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Scan now' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: 'Scan now' }))
+    await waitFor(() => expect(calls).toEqual(['settings {"ssh_hostkey_approval":false}', 'approve 2', 'scan']))
+  })
+
+  it('skips the alerts step from inside it', async () => {
+    renderStep('alerts')
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip this step' }))
+    expect(await screen.findByText('Use AI agents? (optional)')).toBeInTheDocument()
   })
 
   async function finishWith(ai: object, act?: () => Promise<void>) {
@@ -192,6 +298,14 @@ describe('SetupPage', () => {
   it('starts the workflow and the loop, with a pause of one hour, when a model is connected', async () => {
     const sent = await finishWith({ enabled: true }, async () => {
       expect(screen.getByRole('button', { name: 'Finish and start' })).toBeInTheDocument()
+      expect(screen.getByText(/start discovering and assessing your system/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'AI > Workflow' })).toHaveAttribute('href', '/ai/workflow')
+      expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/reports')
+      expect(screen.getByRole('link', { name: 'AI > Advanced > Bus' })).toHaveAttribute('href', '/ai/bus')
+      expect(screen.getByRole('link', { name: 'Settings > AI > Performance' })).toHaveAttribute(
+        'href',
+        '/ai/config?tab=performance',
+      )
     })
     expect(sent.schedule).toEqual({ schedule_enabled: true, schedule_interval_seconds: 3600 })
     expect(sent.settings).toBeUndefined()
@@ -200,6 +314,7 @@ describe('SetupPage', () => {
   it('finishes without touching the agents when no model is connected', async () => {
     const sent = await finishWith({ enabled: false }, async () => {
       expect(screen.getByLabelText('AI workflow')).toBeDisabled()
+      expect(screen.queryByText('What happens next')).not.toBeInTheDocument()
       expect(screen.getByLabelText('Loop trigger')).not.toBeChecked()
     })
     expect(Object.keys(sent)).toEqual(['wizard'])
@@ -208,6 +323,7 @@ describe('SetupPage', () => {
   it('leaves the loop off for a paid provider unless it is ticked', async () => {
     const sent = await finishWith({ enabled: true, llm_provider: 'openrouter' }, async () => {
       expect(screen.getByText(/every run costs money/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Settings > AI > Cost' })).toHaveAttribute('href', '/ai/config?tab=cost')
     })
     expect(sent.schedule).toMatchObject({ schedule_enabled: false })
   })

@@ -51,6 +51,26 @@ describe('DiscoveryPage', () => {
     await waitFor(() => expect(box).toBeChecked())
   })
 
+  it('approves SSH host keys automatically when ticked, by turning approval off', async () => {
+    const puts: unknown[] = []
+    server.use(
+      http.get('/api/discovery/candidates', () => HttpResponse.json([])),
+      http.get('/api/system/discovery-settings', () => HttpResponse.json({ ssh_hostkey_approval: true })),
+      http.put('/api/system/discovery-settings', async ({ request }) => {
+        puts.push(await request.json())
+        return HttpResponse.json({ ssh_hostkey_approval: false })
+      }),
+    )
+    renderPage()
+
+    const box = await screen.findByRole('checkbox', { name: 'Automatically approve SSH host keys' })
+    expect(box).not.toBeChecked()
+    await userEvent.click(box)
+
+    await waitFor(() => expect(puts).toEqual([{ ssh_hostkey_approval: false }]))
+    await waitFor(() => expect(box).toBeChecked())
+  })
+
   it('shows a suggested-integration badge and a configure-as link for a fingerprinted candidate', async () => {
     const candidates: DiscoveredCandidate[] = [
       {
