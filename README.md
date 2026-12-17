@@ -67,6 +67,10 @@ To keep it on this machine only, create a file called `.env` next to `banana.py`
 BANANA_HOST=127.0.0.1
 ```
 
+### Update
+
+Stop Banana, then run `./update` in its folder and start it again with `python3 banana.py`. It downloads the latest release from GitHub and keeps your data, password, logins and settings. `./update -h` explains each step.
+
 ### Try it without an AI model
 
 Open **Alerts > Reports > See an example** to read a full report straight away.

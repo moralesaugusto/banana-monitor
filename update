@@ -1,0 +1,68 @@
+#!/bin/sh
+# Updates a Banana release in place. Everything runs from main, called on the last line, so the shell
+# has read the whole script before the update replaces this file.
+set -eu
+
+URL=https://github.com/moralesaugusto/banana-monitor/releases/latest/download/banana-monitor.tar.gz
+DIR=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+    cat <<EOF
+Usage: ./update [-h]
+
+Updates this Banana installation to the latest release.
+
+It downloads the latest release package from GitHub:
+  $URL
+and replaces the program files in:
+  $DIR
+
+Kept as they are: your data (backend/data), encryption key (backend/secrets),
+certificate (backend/certificates) and settings (.env). The package does not
+contain them. Database changes are applied when Banana starts again.
+
+Steps:
+  1. Stop Banana (Ctrl+C, or: sudo systemctl stop banana).
+  2. Optional: copy backend/data and backend/secrets somewhere safe.
+  3. Run ./update and answer y.
+  4. Start Banana again: python3 banana.py
+
+Needs curl and tar. A git copy is updated with git pull instead.
+EOF
+}
+
+version() {
+    sed -n 's/^version = "\(.*\)"/\1/p' "$DIR/backend/pyproject.toml" | head -n 1
+}
+
+main() {
+    case "${1:-}" in
+        -h | --help) usage; exit 0 ;;
+        "") ;;
+        *) usage; exit 2 ;;
+    esac
+    if [ -d "$DIR/.git" ]; then
+        echo "This folder is a git copy. Update it with: git pull, then python3 banana.py"
+        exit 1
+    fi
+
+    echo "Installed version: $(version)"
+    echo "This downloads the latest release from GitHub and replaces the program files in $DIR."
+    printf "Is Banana stopped, and do you want to update? [y/N] "
+    read -r answer
+    case "$answer" in
+        y | Y | yes) ;;
+        *) echo "Nothing changed."; exit 1 ;;
+    esac
+
+    # Download and unpack in a temporary folder first: a failed download changes nothing here.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fL --progress-bar -o "$tmp/banana-monitor.tar.gz" "$URL"
+    tar -xzf "$tmp/banana-monitor.tar.gz" -C "$tmp"
+    cp -R "$tmp/banana-monitor/." "$DIR/"
+
+    echo "Updated to version $(version). Start Banana again: python3 banana.py"
+}
+
+main "$@"; exit
