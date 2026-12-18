@@ -280,3 +280,67 @@ async def test_stream_chat_sends_an_error_event_on_llm_failure_without_persistin
     assert events[-1] == {"error": "no route to host"}
     assert not any("message" in e for e in events)
     assert (await client.get("/api/assistant/messages")).json() == []
+
+
+def _recording(monkeypatch: pytest.MonkeyPatch, seen: list[dict], replies: list[dict]) -> None:
+    async def fake(**kwargs: object) -> dict:
+        seen.append(kwargs)
+        return replies.pop(0)
+
+    monkeypatch.setattr("app.llm.service.call_chat_completions", fake)
+
+
+def _offered(kwargs: dict) -> set[str]:
+    return {t["function"]["name"] for t in kwargs["tools"]}
+
+
+@pytest.mark.asyncio
+async def test_the_god_tool_is_off_by_default_and_refused(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = (await client.get("/api/assistant/config")).json()
+    assert config["god_shell"] is False and config["god_shell_telegram"] is False
+    await client.put("/api/assistant/config", json={"full_access": True})  # full access does not include it
+    seen: list[dict] = []
+    call = _tool_call_reply("1", "god_shell", '{"command": "id"}')
+    _recording(monkeypatch, seen, [call, _plain_reply("no")])
+
+    reply = (await client.post("/api/assistant/chat", json={"message": "run id"})).json()["reply"]
+
+    assert "god_shell" not in _offered(seen[0])
+    assert "god_shell is off" in reply["tool_calls"][0]["result"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_the_web_chat_gets_the_god_tool_when_it_is_on(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/api/assistant/config", json={"god_shell": True})
+    seen: list[dict] = []
+    call = _tool_call_reply("1", "god_shell", '{"command": "id"}')
+    _recording(monkeypatch, seen, [call, _plain_reply("ok")])
+
+    reply = (await client.post("/api/assistant/chat", json={"message": "run id"})).json()["reply"]
+
+    assert "god_shell" in _offered(seen[0]) and "GOD TOOL" in seen[0]["messages"][0]["content"]
+    # It reached the tool itself, which wants a host to log in to.
+    assert reply["tool_calls"][0]["result"]["error"] == "give integration_id or host"
+
+
+@pytest.mark.asyncio
+async def test_telegram_gets_the_god_tool_only_with_its_own_switch(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db.session import get_databases
+    from app.telegram.bot import _ask_assistant
+
+    await client.put("/api/assistant/config", json={"god_shell": True})
+    seen: list[dict] = []
+    _recording(monkeypatch, seen, [_plain_reply("a"), _plain_reply("b")])
+
+    await _ask_assistant(get_databases(), "hi")
+    assert "god_shell" not in _offered(seen[-1])
+
+    await client.put("/api/assistant/config", json={"god_shell_telegram": True})
+    await _ask_assistant(get_databases(), "hi")
+    assert "god_shell" in _offered(seen[-1])

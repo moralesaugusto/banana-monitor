@@ -18,6 +18,10 @@ class AssistantConfigRead(BaseModel):
     full_access: bool
     """False (default): read tools only. True: every curated tool, including safe
     writes. Enforced server-side either way - see AssistantConfig.full_access."""
+    god_shell: bool
+    """Separate from full_access: the web chat may run any command on a host."""
+    god_shell_telegram: bool
+    """With god_shell on, the Telegram bot may too. Off by default."""
 
 
 class AssistantToolInfo(BaseModel):
@@ -44,6 +48,8 @@ class AssistantConfigUpdate(BaseModel):
     max_tool_iterations: int | None = Field(default=None, ge=1, le=40)
     llm_timeout_seconds: float | None = Field(default=None, ge=10, le=1800)
     full_access: bool | None = None
+    god_shell: bool | None = None
+    god_shell_telegram: bool | None = None
 
 
 class ConnectionTest(BaseModel):

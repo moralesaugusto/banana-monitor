@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -338,3 +339,58 @@ async def test_credential_pool_flag_and_safeguards_round_trip(client: AsyncClien
     events = (await client.get("/api/events", params={"limit": 50})).json()
     items = events["items"] if isinstance(events, dict) else events
     assert any(e["category"] == "ai_safeguard" and "relaxed" in e["message"] for e in items)
+
+
+@pytest.mark.asyncio
+async def test_the_chat_god_tool_never_leaks_the_login_it_uses(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The chat's god_shell decrypts an SSH login. Here the host does not answer, so the call fails after
+    # the decrypt: neither the reply, the stored messages nor the events may carry the password.
+    from app.db.session import get_databases
+    from app.domain.bootstrap import ensure_default_site
+    from app.domain.enums import DeviceType
+    from app.domain.models import Device, Integration
+
+    credential = (
+        await client.post(
+            "/api/credentials",
+            json={
+                "label": "lab-ssh",
+                "credential_type": "ssh_password",
+                "secret": {"username": "root", "password": SECRET_MARKER},
+            },
+        )
+    ).json()
+    async with get_databases().app_session_factory() as session:
+        site = await ensure_default_site(session)
+        device = Device(
+            site_id=site.id, display_name="lab", primary_ip="127.0.0.1", device_type=DeviceType.LINUX
+        )
+        session.add(device)
+        await session.flush()
+        config = {"host": "127.0.0.1", "port": 1, "host_key": "ssh-ed25519 AAAA", "timeout_seconds": 1}
+        integration = Integration(
+            integration_type="generic_ssh",
+            name="lab",
+            config={**config, "device_id": device.id},
+            credential_id=credential["id"],
+        )
+        session.add(integration)
+        await session.commit()
+        integration_id = integration.id
+    await client.put("/api/assistant/config", json={"god_shell": True})
+    arguments = json.dumps({"integration_id": integration_id, "command": "id"})
+    call = {"id": "1", "function": {"name": "god_shell", "arguments": arguments}}
+    replies = [
+        {"choices": [{"message": {"content": None, "tool_calls": [call]}}]},
+        {"choices": [{"message": {"content": "done"}}]},
+    ]
+    monkeypatch.setattr("app.llm.service.call_chat_completions", AsyncMock(side_effect=replies))
+
+    response = await client.post("/api/assistant/chat", json={"message": "run id on lab"})
+
+    assert response.status_code == 200 and "error" in response.json()["reply"]["tool_calls"][0]["result"]
+    for endpoint in ("/api/assistant/messages", "/api/events"):
+        assert SECRET_MARKER not in (await client.get(endpoint)).text, endpoint
+    assert SECRET_MARKER not in response.text

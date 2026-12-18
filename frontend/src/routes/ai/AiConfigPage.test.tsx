@@ -35,7 +35,7 @@ describe('AiConfigPage', () => {
       http.get('/api/ai-mode/settings', () => HttpResponse.json(settings)),
       http.get('/api/ai-mode/tools', () => HttpResponse.json({ default_system_prompt: 'default prompt', tools: [], guardrails: [], allowed_nmap_flags: '' })),
       http.get('/api/ai-mode/custom-tools', () => HttpResponse.json([])),
-      http.get('/api/assistant/config', () => HttpResponse.json({ provider: 'ollama', base_url: 'http://x/v1', model: 'm', credential_id: null, max_tool_iterations: 8, llm_timeout_seconds: 120, full_access: false })),
+      http.get('/api/assistant/config', () => HttpResponse.json({ provider: 'ollama', base_url: 'http://x/v1', model: 'm', credential_id: null, max_tool_iterations: 8, llm_timeout_seconds: 120, full_access: false, god_shell: false, god_shell_telegram: false })),
       http.get('/api/assistant/tools', () =>
         HttpResponse.json({
           tools: [
@@ -364,6 +364,40 @@ describe('AiConfigPage', () => {
     await waitFor(() => expect(saved).toMatchObject({ full_access: true }))
   })
 
+  it('turns on the god tool and Telegram access separately, each only after a confirmation', async () => {
+    let saved: Record<string, unknown> | null = null
+    server.use(
+      http.put('/api/assistant/config', async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...saved, credential_id: null })
+      }),
+    )
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('tab', { name: 'Chat assistant' }))
+    const god = await screen.findByRole('checkbox', { name: /^God tool/ })
+    const telegram = screen.getByRole('checkbox', { name: 'Also through Telegram' })
+    expect(god).not.toBeChecked()
+    expect(telegram).toBeDisabled() // needs the god tool first
+
+    await user.click(god) // declined
+    expect(god).not.toBeChecked()
+    confirm.mockReturnValue(true)
+    await user.click(god)
+    expect(god).toBeChecked()
+    expect(telegram).toBeEnabled()
+    expect(telegram).not.toBeChecked()
+    expect(confirm).toHaveBeenCalledTimes(2)
+
+    await user.click(telegram)
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/Telegram bot/))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toMatchObject({ full_access: false, god_shell: true, god_shell_telegram: true }))
+    confirm.mockRestore()
+  })
+
   it('tunes the chat turn limits and the agents\' default model call timeout', async () => {
     const saved: Record<string, Record<string, unknown>> = {}
     server.use(
@@ -529,7 +563,7 @@ describe('AiConfigPage', () => {
   it('still shows the key field when the assistant is bound to a key the list would otherwise skip', async () => {
     server.use(
       http.get('/api/assistant/config', () =>
-        HttpResponse.json({ provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'm', credential_id: 10, max_tool_iterations: 8, llm_timeout_seconds: 120, full_access: false }),
+        HttpResponse.json({ provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1', model: 'm', credential_id: 10, max_tool_iterations: 8, llm_timeout_seconds: 120, full_access: false, god_shell: false, god_shell_telegram: false }),
       ),
       http.get('/api/credentials', () =>
         HttpResponse.json([

@@ -119,7 +119,7 @@ async def chat(
     service = AssistantService(get_databases())
     try:
         reply = await service.send_chat_message(
-            session, credentials_session, credential_service, payload.message
+            session, credentials_session, credential_service, payload.message, web=True
         )
     except LLMRequestError as exc:
         raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
@@ -140,7 +140,7 @@ async def chat_stream(
 
     async def events() -> AsyncIterator[str]:
         async for event in service.send_chat_message_stream(
-            session, credentials_session, credential_service, payload.message
+            session, credentials_session, credential_service, payload.message, web=True
         ):
             yield f"data: {json.dumps(event)}\n\n"
 

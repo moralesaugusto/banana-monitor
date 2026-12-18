@@ -26,7 +26,13 @@ from app.domain.bootstrap import ensure_default_assistant_config
 from app.domain.enums import AssistantMessageRole, AssistantProvider
 from app.domain.models import AssistantConfig, AssistantMessage, utcnow
 from app.llm.client import LLMRequestError, call_chat_completions, stream_chat_completions
-from app.llm.tools import READ_ONLY_TOOL_SCHEMAS, TOOL_SCHEMAS, ToolExecutionError, dispatch_tool_call
+from app.llm.tools import (
+    GOD_SHELL_SCHEMA,
+    READ_ONLY_TOOL_SCHEMAS,
+    TOOL_SCHEMAS,
+    ToolExecutionError,
+    dispatch_tool_call,
+)
 from app.llm.usage import record_usage
 from app.logging_setup import get_logger
 from app.prompts import load_prompt
@@ -38,6 +44,23 @@ HISTORY_MESSAGE_LIMIT = 20
 SYSTEM_PROMPT_BASE = load_prompt("assistant_base")
 SYSTEM_PROMPT_READ_ONLY = SYSTEM_PROMPT_BASE + " " + load_prompt("assistant_read_only_suffix")
 SYSTEM_PROMPT_FULL_ACCESS = SYSTEM_PROMPT_BASE + " " + load_prompt("assistant_full_access_suffix")
+GOD_SHELL_PROMPT = "\n\n" + load_prompt("god_shell")
+
+
+def _god_shell_on(config: AssistantConfig, web: bool) -> bool:
+    """The god tool is offered in the web chat, where the administrator is logged in, while god_shell is
+    on; through Telegram only if god_shell_telegram is also on."""
+    return config.god_shell and (web or config.god_shell_telegram)
+
+
+def _system_prompt(config: AssistantConfig, web: bool) -> str:
+    base = SYSTEM_PROMPT_FULL_ACCESS if config.full_access else SYSTEM_PROMPT_READ_ONLY
+    return base + (GOD_SHELL_PROMPT if _god_shell_on(config, web) else "")
+
+
+def _tools(config: AssistantConfig, web: bool) -> list[dict[str, Any]]:
+    tools = TOOL_SCHEMAS if config.full_access else READ_ONLY_TOOL_SCHEMAS
+    return [*tools, GOD_SHELL_SCHEMA] if _god_shell_on(config, web) else tools
 
 
 class AssistantService:
@@ -93,6 +116,8 @@ class AssistantService:
         credentials_session: AsyncSession,
         credential_service: CredentialService,
         user_text: str,
+        *,
+        web: bool = False,
     ) -> AssistantMessage:
         config = await self.get_config(session)
         api_key = await self._resolve_api_key(credentials_session, credential_service, config)
@@ -101,7 +126,7 @@ class AssistantService:
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT_FULL_ACCESS if config.full_access else SYSTEM_PROMPT_READ_ONLY,
+                "content": _system_prompt(config, web),
             },
             *history,
             {"role": "user", "content": user_text},
@@ -116,7 +141,7 @@ class AssistantService:
                 api_key=api_key,
                 model=config.model,
                 messages=messages,
-                tools=TOOL_SCHEMAS if config.full_access else READ_ONLY_TOOL_SCHEMAS,
+                tools=_tools(config, web),
                 timeout=config.llm_timeout_seconds,
             )
             usage = response.get("usage") or {}
@@ -142,7 +167,11 @@ class AssistantService:
                 try:
                     arguments = json.loads(call["function"]["arguments"] or "{}")
                     result: Any = await dispatch_tool_call(
-                        self._databases, name, arguments, full_access=config.full_access
+                        self._databases,
+                        name,
+                        arguments,
+                        full_access=config.full_access,
+                        god_shell=_god_shell_on(config, web),
                     )
                 except (ToolExecutionError, json.JSONDecodeError) as exc:
                     result = {"error": str(exc)}
@@ -178,6 +207,8 @@ class AssistantService:
         credentials_session: AsyncSession,
         credential_service: CredentialService,
         user_text: str,
+        *,
+        web: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yields `{"delta": str}` for each content token of the turn's final, content-only answer,
         then exactly one `{"message": {...}}` (the persisted AssistantMessage, same shape
@@ -194,7 +225,7 @@ class AssistantService:
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT_FULL_ACCESS if config.full_access else SYSTEM_PROMPT_READ_ONLY,
+                "content": _system_prompt(config, web),
             },
             *history,
             {"role": "user", "content": user_text},
@@ -214,7 +245,7 @@ class AssistantService:
                     api_key=api_key,
                     model=config.model,
                     messages=messages,
-                    tools=TOOL_SCHEMAS if config.full_access else READ_ONLY_TOOL_SCHEMAS,
+                    tools=_tools(config, web),
                     timeout=config.llm_timeout_seconds,
                 ):
                     usage = chunk.get("usage")
@@ -267,7 +298,11 @@ class AssistantService:
                     try:
                         arguments = json.loads(call["function"]["arguments"] or "{}")
                         result: Any = await dispatch_tool_call(
-                            self._databases, name, arguments, full_access=config.full_access
+                            self._databases,
+                            name,
+                            arguments,
+                            full_access=config.full_access,
+                            god_shell=_god_shell_on(config, web),
                         )
                     except (ToolExecutionError, json.JSONDecodeError) as exc:
                         result = {"error": str(exc)}

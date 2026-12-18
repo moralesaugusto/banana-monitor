@@ -13,6 +13,8 @@ export interface AssistantConfig {
   max_tool_iterations: number
   llm_timeout_seconds: number
   full_access: boolean
+  god_shell: boolean
+  god_shell_telegram: boolean
 }
 
 export interface AssistantConfigUpdate {
@@ -23,6 +25,8 @@ export interface AssistantConfigUpdate {
   max_tool_iterations?: number
   llm_timeout_seconds?: number
   full_access?: boolean
+  god_shell?: boolean
+  god_shell_telegram?: boolean
 }
 
 export interface AssistantToolInfo {

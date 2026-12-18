@@ -516,7 +516,8 @@ async def apply_updates(
 
 async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name: str | None = None) -> Any:
     """Runs any command: no allowlist and no guardrails. Only an agent given it by hand, with "May change
-    hosts", holds it. The credential stays a local variable, as in every other inspection tool."""
+    hosts", holds it, or the web chat when its own god_shell setting is on (agent_name None: host-bound
+    integrations only). The credential stays a local variable, as in every other inspection tool."""
     command = str(arguments.get("command") or "").strip()
     if not command:
         raise AgentToolError("give a command")
@@ -527,13 +528,14 @@ async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name:
     config, credential, extra, name = await _access(databases, arguments, type_key, agent_name, mutating=True)
     if not config.get("host"):
         raise AgentToolError("this integration has no host configured yet (it's a credential wallet entry)")
+    who = agent_name or "the chat assistant"
     async with databases.app_session_factory() as session:
         session.add(
             Event(
                 source="ai",
                 severity=EventSeverity.WARNING,
                 category="ai_change",
-                message=f"god_shell ({via}) by {agent_name or 'an agent'} on {name}: {command[:300]}",
+                message=f"god_shell ({via}) by {who} on {name}: {command[:300]}",
             )
         )
         await session.commit()

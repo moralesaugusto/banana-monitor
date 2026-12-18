@@ -36,6 +36,8 @@ from app.domain.models import (
     Service,
 )
 from app.integrations import registry as plugin_registry
+from app.llm import inspect_tools
+from app.llm.tool_base import AgentToolError
 from app.metrics.queries import get_latest_metric_values
 from app.scheduler.supervisor import SERVICE_TYPE_TO_PLUGIN, get_supervisor
 
@@ -413,8 +415,23 @@ enforces against and READ_ONLY_TOOL_SCHEMAS below is filtered from - keep it in 
 
 
 async def dispatch_tool_call(
-    databases: Databases, name: str, arguments: dict[str, Any], *, full_access: bool = True
+    databases: Databases,
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    full_access: bool = True,
+    god_shell: bool = False,
 ) -> Any:
+    if name == "god_shell":
+        if not god_shell:
+            raise ToolExecutionError(
+                "god_shell is off for the chat assistant here (Settings > AI > Chat assistant; "
+                "Telegram has its own switch)"
+            )
+        try:
+            return await inspect_tools.god_shell(databases, arguments)
+        except AgentToolError as exc:
+            raise ToolExecutionError(str(exc)) from exc
     handler = _HANDLERS.get(name)
     if handler is None:
         raise ToolExecutionError(f"Unknown tool {name!r}")
@@ -653,3 +670,9 @@ READ_ONLY_TOOL_SCHEMAS: list[dict[str, Any]] = [
 ]
 """What the model is offered when AssistantConfig.full_access is off - the write tools are not just
 refused on use, they are never even named to the model."""
+
+
+GOD_SHELL_SCHEMA: dict[str, Any] = next(
+    t for t in inspect_tools.SCHEMAS if t["function"]["name"] == "god_shell"
+)
+"""Offered to the web chat only while AssistantConfig.god_shell is on (llm/service.py)."""

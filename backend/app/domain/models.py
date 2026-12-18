@@ -299,6 +299,12 @@ class AssistantConfig(Base, TimestampMixin):
     guardrail-can't-be-prompted-around philosophy as AI Mode's own tool gates. Deletes and
     credential/integration mutation remain absent from the tool list regardless of this setting - that
     boundary is not configurable."""
+    god_shell: Mapped[bool] = mapped_column(default=False)
+    """Separate from full_access. On: the web chat is also offered god_shell (llm/inspect_tools.py), which
+    runs any command on a host with an integration bound to it."""
+    god_shell_telegram: Mapped[bool] = mapped_column(default=False)
+    """With god_shell also on: the Telegram bot gets it too, so anyone who can message the bot can run
+    commands. Off by default; the settings page asks for confirmation before turning it on."""
 
 
 class AssistantMessage(Base):

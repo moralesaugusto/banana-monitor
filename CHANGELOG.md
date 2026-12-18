@@ -4,7 +4,7 @@ What changed in each release, in short. The newest is first.
 
 ## [1.8.4] - 2026-12-18
 
-- New: the god tool. An agent can run any command on a host over SSH or WinRM, with no guardrails and no approval step. No agent has it: you turn it on by hand, and that agent is marked "god tool on". Every call is logged.
+- New: the god tool. An agent can run any command on a host over SSH or WinRM, with no guardrails and no approval step. No agent has it: you turn it on by hand, and that agent is marked "god tool on". The chat assistant can have it too, under its own setting next to Full access, and through Telegram only with a second switch. Every call is logged.
 - Overview's AI tile shows what each agent is doing right now, a summary of the last run with token counts, approval and limit settings, and whether nmap is installed.
 - With nmap installed, the Health Inspector (Bellaco) and Security Investigator (Sinverguenza) read versions and open ports from outside on hosts they cannot log in to.
 - The Master Discoverer scans all hosts in one step and saves every service it identifies, so a run no longer stops halfway on a larger network with a local model. With nmap, web pages keep their page title as the name.

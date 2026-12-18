@@ -26,6 +26,7 @@ import {
 } from '../../api/credentials'
 import { useInternetAccess, useSetInternetBlocked } from '../../api/system'
 import { Card } from '../../components/Card'
+import { GodToolBadge } from '../../components/GodToolBadge'
 import { PageHeader } from '../../components/PageHeader'
 import { SaveBar } from '../../components/SaveBar'
 import { approxTokensToChars, charsToApproxTokens, firstSentence, primaryClasses } from './agentFields'
@@ -690,6 +691,8 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
   const [maxToolIterations, setMaxToolIterations] = useState(initial.max_tool_iterations)
   const [timeoutSeconds, setTimeoutSeconds] = useState(initial.llm_timeout_seconds)
   const [fullAccess, setFullAccess] = useState(initial.full_access)
+  const [godShell, setGodShell] = useState(initial.god_shell)
+  const [godShellTelegram, setGodShellTelegram] = useState(initial.god_shell_telegram)
   const [apiKey, setApiKey] = useState('')
   const [credentialId, setCredentialId] = useState(initial.credential_id ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -745,6 +748,8 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
       max_tool_iterations: maxToolIterations,
       llm_timeout_seconds: timeoutSeconds,
       full_access: fullAccess,
+      god_shell: godShell,
+      god_shell_telegram: godShellTelegram,
     })
     setApiKey('')
   }
@@ -766,7 +771,8 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
           <span className="font-medium text-fg">full access</span> below additionally allows
           its curated safe write actions, listed below. Either way, it can never change any system or
           platform setting - not this page, AI Mode settings, agents, integrations, credentials, or
-          networks - and has no delete tools; that boundary is not configurable.
+          networks - and has no delete tools. The god tool, a separate setting below, is the one
+          exception: it reaches the hosts themselves, not Banana's settings.
         </p>
         <label className="mt-3 flex items-center gap-2 text-sm font-medium text-fg">
           <input
@@ -780,6 +786,51 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
           {fullAccess
             ? 'On: the assistant may use its write tools, listed above.'
             : 'Off (default): read-only. Save to apply.'}
+        </p>
+        <label className="mt-4 flex items-center gap-2 text-sm font-medium text-fg">
+          <input
+            type="checkbox"
+            checked={godShell}
+            onChange={(e) => {
+              if (
+                e.target.checked &&
+                !confirm(
+                  'The chat assistant will be able to run any command on every host with a login bound to it, with no guardrails and no approval. Turn on the god tool?',
+                )
+              )
+                return
+              setGodShell(e.target.checked)
+              if (!e.target.checked) setGodShellTelegram(false)
+            }}
+          />
+          God tool (god_shell)
+          {godShell && <GodToolBadge />}
+        </label>
+        <p className="mt-1 text-xs text-fg-muted">
+          Separate from full access. On: the web chat may run any command on a host over SSH or WinRM,
+          using the integration bound to that host. Every command leaves a warning event. Off by default.
+        </p>
+        <label className={`mt-3 flex items-center gap-2 text-sm font-medium ${godShell ? 'text-fg' : 'text-fg-subtle'}`}>
+          <input
+            type="checkbox"
+            disabled={!godShell}
+            checked={godShellTelegram}
+            onChange={(e) => {
+              if (
+                e.target.checked &&
+                !confirm(
+                  'Anyone who can send messages to your Telegram bot will be able to run any command on your hosts. Allow the god tool through Telegram?',
+                )
+              )
+                return
+              setGodShellTelegram(e.target.checked)
+            }}
+          />
+          Also through Telegram
+        </label>
+        <p className="mt-1 text-xs text-fg-muted">
+          Off by default. Needs the god tool on. The Telegram bot answers with the same assistant, so this
+          gives the god tool to whoever can message the bot.
         </p>
       </Card>
       <AssistantToolsCard fullAccess={fullAccess} />
