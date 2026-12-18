@@ -1,5 +1,6 @@
-"""Tool surface for the AI Mode discovery agent: local `nmap` and `nc`, plus
-one write tool that records findings as unmanaged Services.
+"""Tool surface for the AI agents. For discovery: scan_host (open ports and what answers on them, with
+nmap when it is installed and allowed, otherwise Banana's own Python probes), the raw `nmap` and `nc`
+tools for custom agents, and record_service, which records findings as unmanaged Services.
 
 Safety model: no shell (argv lists only), targets must be a single IP inside
 a configured Network CIDR (or loopback, so the agent can be exercised
@@ -12,6 +13,7 @@ import asyncio
 import contextlib
 import ipaddress
 import re
+import shutil
 import socket
 import ssl
 from typing import Any
@@ -25,6 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import Databases
 from app.discovery.network_scanner import MAX_HOSTS_PER_SCAN, host_count, scan_cidr
 from app.discovery.service import DiscoveredServiceStore, DiscoveryService
+from app.discovery.techniques import nmap_scan, tcp_ports
+from app.discovery.techniques.banner_grab import grab_banner
+from app.discovery.techniques.http_probe import probe_http
+from app.discovery.techniques.tls_probe import probe_tls
 from app.domain.bootstrap import ensure_default_ai_mode_settings, ensure_default_discovery_settings
 from app.domain.enums import CredentialType, ServiceType
 from app.domain.models import (
@@ -97,7 +103,37 @@ _ALLOWED_FLAG = re.compile(
 _PORTS = re.compile(r"^[0-9,\-]{1,100}$")
 
 
+PROGRAM_FOR_TOOL = {"run_nmap": "nmap", "run_nc": "nc"}
+"""Tools that run an outside program. A run does not offer one whose program is missing, so a model never
+spends its turns on "not installed" errors."""
+PROBE_CONCURRENCY = 16
+
+
+def tools_missing_a_program() -> set[str]:
+    return {tool for tool, program in PROGRAM_FOR_TOOL.items() if shutil.which(program) is None}
+
+
 TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "scan_host",
+            "description": (
+                "Find the open TCP ports of ONE IP address on the monitored LAN and identify what answers on "
+                "each: product and version when known, or the web page, certificate or banner it returned. "
+                "Uses nmap when it is installed, otherwise Banana's own probes; the result says which. "
+                "Without ports it checks about 1,100 common ports."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "A single IPv4 address"},
+                    "ports": {"type": "string", "description": "optional, e.g. 22,80,443 or 1-1024"},
+                },
+                "required": ["target"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -252,13 +288,13 @@ TOOL_SCHEMAS.append(
             "name": "publish_message",
             "description": (
                 "Publish a message to a topic on the message bus. Every agent subscribed to a matching "
-                "topic receives it, e.g. topic 'task.reviewer' with content telling the reviewer what to do. "
+                "topic receives it, e.g. topic 'task.sinverguenza' with content saying what to check. "
                 "You may only publish to the topics your configuration allows."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "topic": {"type": "string", "description": "dot-separated, e.g. task.reviewer"},
+                    "topic": {"type": "string", "description": "dot-separated, e.g. task.sinverguenza"},
                     "content": {"type": "string"},
                 },
                 "required": ["topic", "content"],
@@ -474,6 +510,88 @@ async def run_nmap(databases: Databases, arguments: dict[str, Any]) -> Any:
             "\nNOTE: nmap gave up on this host, so this says nothing about which ports are open. "
             "Retry it once with a short port list (for example ports=22,80,443) before reporting it."
         )
+    result.update(_scope_note(ip, in_scope))
+    return result
+
+
+def _port_list(raw: Any) -> list[int] | None:
+    """scan_host's ports argument ("22,80,1-1024") as a list; None for the default list."""
+    if not raw:
+        return None
+    if not _PORTS.match(str(raw)):
+        raise AgentToolError("ports must look like 22,80 or 1-1024")
+    ports: set[int] = set()
+    for part in str(raw).split(","):
+        low, _, high = part.partition("-")
+        try:
+            first, last = int(low), int(high or low)
+        except ValueError as exc:
+            raise AgentToolError("ports must look like 22,80 or 1-1024") from exc
+        if not 1 <= first <= last <= 65535:
+            raise AgentToolError("ports must be between 1 and 65535")
+        ports.update(range(first, last + 1))
+    return sorted(ports)
+
+
+async def _probe_port(ip: str, port: int) -> dict[str, Any]:
+    """Identifies one open port without nmap: a server that speaks first (SSH, FTP, mail) sends a banner;
+    otherwise try TLS, then HTTP over it or in plain text."""
+    banner = await grab_banner(ip, port)
+    if banner:
+        return {"port": port, "identified_by": "banner", "banner": banner[:200], "service_type": "tcp"}
+    tls = await probe_tls(ip, port)
+    http = await probe_http(ip, port, scheme="https" if tls else "http")
+    found: dict[str, Any] = {"port": port, "identified_by": "probe" if (tls or http) else None}
+    if tls:
+        found["tls"] = tls
+    if http:
+        found["http"] = http
+    found["service_type"] = ("https" if tls else "http") if http else "tcp"
+    return found
+
+
+async def scan_host(databases: Databases, arguments: dict[str, Any]) -> Any:
+    ip, _, in_scope = await _validate_target(databases, str(arguments.get("target", "")))
+    ports = _port_list(arguments.get("ports"))
+    async with databases.app_session_factory() as session:
+        discovery = await ensure_default_discovery_settings(session)
+        use_nmap = discovery.nmap_enabled and shutil.which("nmap") is not None
+        tuning = nmap_scan.NmapTuning(
+            timing_template=discovery.timing_template,
+            host_timeout_seconds=discovery.host_timeout_seconds,
+            max_retries=discovery.max_retries,
+            version_intensity=discovery.version_intensity,
+        )
+    # Both methods find open ports the same way, a TCP connect to each port, so they see the same ports;
+    # nmap only names services, which it does better than the probes below.
+    open_ports = await tcp_ports.scan_ports(ip, ports or tcp_ports.WIDE_PORTS)
+    identified = await nmap_scan.fingerprint_services(ip, open_ports, tuning) if use_nmap else {}
+    services: list[dict[str, Any]] = [
+        {
+            "port": port,
+            "identified_by": "nmap",
+            **{k: v for k, v in info.items() if k != "method"},
+            "service_type": nmap_scan.service_type_for(info, port),
+        }
+        for port, info in identified.items()
+        if info.get("method") == "probed"  # "table" is only nmap's guess from the port number
+    ]
+    # Ports nmap could not name (or every port, without nmap) get Banana's own probes.
+    gate = asyncio.Semaphore(PROBE_CONCURRENCY)
+
+    async def probe(port: int) -> dict[str, Any]:
+        async with gate:
+            return await _probe_port(ip, port)
+
+    named = {s["port"] for s in services}
+    services += await asyncio.gather(*(probe(p) for p in open_ports if p not in named))
+    services.sort(key=lambda s: s["port"])
+    result: dict[str, Any] = {
+        "target": ip,
+        "method": "nmap" if use_nmap else "builtin",
+        "open_ports": open_ports,
+        "services": services,
+    }
     result.update(_scope_note(ip, in_scope))
     return result
 
@@ -1154,6 +1272,7 @@ async def submit_http_form(
 
 
 _HANDLERS = {
+    "scan_host": scan_host,
     "run_nmap": run_nmap,
     "run_nc": run_nc,
     "record_service": record_service,

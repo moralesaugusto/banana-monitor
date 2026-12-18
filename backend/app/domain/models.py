@@ -344,9 +344,10 @@ class DiscoverySettings(Base, TimestampMixin):
     """A newly seen service candidate is accepted and monitored at once instead of waiting for review.
     On for new installations; an existing one keeps its setting. A web page answering with an error still
     waits for review (discovery/service.py)."""
-    ssh_hostkey_approval: Mapped[bool] = mapped_column(default=True)
-    """Auto-login sends no password to a host whose SSH key a human has not approved. Off on installs that
-    already used auto-login before this existed (the migration), on for new ones."""
+    ssh_hostkey_approval: Mapped[bool] = mapped_column(default=False)
+    """Auto-login sends no password to a host whose SSH key a human has not approved. Off by default since
+    1.8.3: the first key seen is trusted (the Discovery page's "Automatically approve SSH host keys"). An
+    existing installation keeps its setting."""
     ssh_hostkey_auto_repin: Mapped[bool] = mapped_column(default=True)
     """A known host presenting a *different* SSH key is re-pinned automatically instead of pausing
     auto-login for re-approval - on by default since a home LAN routinely reassigns an IP to a new
@@ -354,6 +355,11 @@ class DiscoverySettings(Base, TimestampMixin):
     unapproved key."""
     setup_dismissed: Mapped[bool] = mapped_column(default=False)
     """The setup wizard was finished or dismissed, so the dashboard no longer offers it."""
+
+
+DISCOVERER_TOOLS = ["scan_host", "record_service", "discover_hosts", "publish_message"]
+"""The discoverer's tools: find and identify services on a host, record them, sweep a network for new
+hosts, and hand a suspicious host to the Security investigator."""
 
 
 class AiModeSettings(Base, TimestampMixin):
@@ -390,7 +396,7 @@ class AiModeSettings(Base, TimestampMixin):
     temperature: Mapped[float] = mapped_column(default=0.2)
     max_targets: Mapped[int] = mapped_column(default=25)
     enabled_tools: Mapped[list[str]] = mapped_column(
-        JSON, default=lambda: ["run_nmap", "run_nc", "report_open_ports", "discover_hosts"]
+        JSON, default=lambda: list(DISCOVERER_TOOLS)
     )
     max_run_minutes: Mapped[int] = mapped_column(default=30)
     """Every run (manual or scheduled) is stopped automatically after this long."""
@@ -473,6 +479,10 @@ class AiModeSettings(Base, TimestampMixin):
     """bellaco and sinverguenza get record_finding added to their tools once, and bellaco, sinverguenza and
     reporter have their prompts upgraded for per-network run reports if never edited - same one-shot
     pattern as security_agents_seeded."""
+    reviewer_merged_into_discoverer: Mapped[bool] = mapped_column(default=False)
+    """The reviewer was merged into the discoverer, which now finds and identifies services itself with
+    scan_host - the reviewer agent is deleted once and the discoverer gets its tools and escalation path
+    (bootstrap._merge_reviewer_into_discoverer). Same one-shot pattern as security_agents_seeded."""
     tajonaso_seeded: Mapped[bool] = mapped_column(default=False)
     """The tajonaso agent and its ~150 HexStrike AI custom tools are created once from
     scripts/hexstrike_tools.json - same one-shot pattern as security_agents_seeded. A renamed or
@@ -838,8 +848,8 @@ class TelegramConfig(Base, TimestampMixin):
     notify_alerts: Mapped[bool] = mapped_column(default=True)
     notify_ai_reports: Mapped[bool] = mapped_column(default=True)
     """Whether a report saved by any AI Mode agent (reporter's save_report tool, whether from an
-    explicit /report ai, a scheduled run, or an automatic escalation chain like reviewer ->
-    bellaco/sinverguenza -> reporter) is pushed to the allowed chats as a PDF. Off still lets a human
+    explicit /report ai, a scheduled run, or an automatic escalation chain like discoverer ->
+    sinverguenza -> reporter) is pushed to the allowed chats as a PDF. Off still lets a human
     read it from the Reports page; it is not a way to silence that report, only its Telegram push."""
     notify_cost_budget: Mapped[bool] = mapped_column(default=True)
     """Whether crossing AiModeSettings.cost_budget_usd pushes a one-time text notification here."""

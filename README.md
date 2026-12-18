@@ -43,7 +43,7 @@ A model only reads and writes text. The **harness** is everything around it that
 
 ## Try it
 
-You need Linux and Python 3. If [uv](https://docs.astral.sh/uv/) is missing, Banana asks before downloading it into its own folder. nmap is optional and gives better discovery.
+You need Linux and Python 3. If [uv](https://docs.astral.sh/uv/) is missing, Banana asks before downloading it into its own folder. nmap is optional: Banana and its agents find devices and services without it, and nmap names more of them. Install it with `sudo apt install nmap`.
 
 ```
 curl -L https://github.com/moralesaugusto/banana-monitor/releases/latest/download/banana-monitor.tar.gz | tar xz
@@ -79,8 +79,7 @@ Open **Reports > See an example** to read a full report straight away.
 
 | Agent | What it looks for |
 |---|---|
-| Master Discoverer (`discoverer`) | Open ports |
-| Reviewer (`reviewer`) | Which service is behind each port |
+| Master Discoverer (`discoverer`) | Open ports and the service behind each one. Uses nmap when it is installed, Banana's own probes when it is not. Hands anything suspicious to the Security investigator |
 | Health inspector (`bellaco`) | Missing updates, full disks, failed services. Can install updates, after you approve each time |
 | Security investigator (`sinverguenza`) | Failed logins, suspicious processes, changed accounts and SSH keys |
 | Reporter (`reporter`) | Writes the summary of each report |

@@ -68,7 +68,7 @@ describe('AgentEditPage', () => {
     const user = userEvent.setup()
     renderAt('/ai/agents/new')
 
-    await user.type(await screen.findByPlaceholderText('reviewer'), 'summarizer')
+    await user.type(await screen.findByPlaceholderText('inspector'), 'summarizer')
     await user.click(screen.getByRole('radio', { name: 'Custom' }))
     await user.type(screen.getByPlaceholderText('http://localhost:11434/v1'), 'http://gpu:11434/v1')
     await user.click(screen.getByRole('button', { name: 'Load models' }))
@@ -159,7 +159,7 @@ describe('AgentEditPage', () => {
     renderAt('/ai/agents/bellaco/edit')
 
     expect(await screen.findByRole('heading', { name: 'Edit bellaco' })).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('reviewer')).toBeDisabled() // names are fixed
+    expect(screen.getByPlaceholderText('inspector')).toBeDisabled() // names are fixed
     expect(screen.getByDisplayValue('Health')).toBeInTheDocument()
     expect(screen.getByDisplayValue('0.7')).toBeInTheDocument()
     expect(screen.getByLabelText(/^May change hosts/)).toBeChecked()
@@ -347,7 +347,7 @@ describe('AgentEditPage', () => {
     const user = userEvent.setup()
     renderAt('/ai/agents/new')
 
-    await user.type(await screen.findByPlaceholderText('reviewer'), 'scout')
+    await user.type(await screen.findByPlaceholderText('inspector'), 'scout')
     await user.click(screen.getByRole('button', { name: 'Save and verify' }))
 
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/ai/agents/scout/edit'))

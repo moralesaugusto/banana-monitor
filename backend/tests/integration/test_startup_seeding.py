@@ -14,4 +14,4 @@ async def test_default_agents_exist_before_the_first_request() -> None:
         pass
     async with get_databases().app_session_factory() as session:
         names = set(await session.scalars(select(AiAgent.name)))
-    assert {"discoverer", "reviewer", "reporter"} <= names
+    assert {"discoverer", "reporter"} <= names

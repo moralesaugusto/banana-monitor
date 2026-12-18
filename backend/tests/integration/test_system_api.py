@@ -15,6 +15,7 @@ async def test_discovery_settings_default_and_update(client: AsyncClient) -> Non
     assert body["scan_mode"] == "auto"
     assert body["timing_template"] == 4
     assert body["ai_mode_enabled"] is False
+    assert isinstance(body["nmap_installed"], bool)
 
     response = await client.put(
         "/api/system/discovery-settings", json={"scan_mode": "manual", "timing_template": 5}
@@ -25,6 +26,16 @@ async def test_discovery_settings_default_and_update(client: AsyncClient) -> Non
 
     bad = await client.put("/api/system/discovery-settings", json={"timing_template": 9})
     assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_discovery_settings_say_whether_nmap_is_installed(client: AsyncClient, monkeypatch) -> None:
+    from app.api.schemas import system
+
+    monkeypatch.setattr(system.shutil, "which", lambda program: None)
+    assert (await client.get("/api/system/discovery-settings")).json()["nmap_installed"] is False
+    monkeypatch.setattr(system.shutil, "which", lambda program: "/usr/bin/nmap")
+    assert (await client.get("/api/system/discovery-settings")).json()["nmap_installed"] is True
 
 
 @pytest.mark.asyncio
@@ -311,7 +322,7 @@ async def test_start_from_scratch_clears_everything_but_login_audit_and_credenti
     assert (await client.get("/api/alerts/rules")).json() == []
     assert [d["device_type"] for d in (await client.get("/api/devices")).json()] == ["platform_self"]
     agents = {a["name"] for a in (await client.get("/api/ai-mode/agents")).json()}
-    assert "mine" not in agents and {"discoverer", "reviewer", "reporter"} <= agents
+    assert "mine" not in agents and {"discoverer", "reporter"} <= agents
     assert (await client.get("/api/system/internet-access")).json()["blocked"] is False
     events = (await client.get("/api/events")).json()
     assert all(e["message"] != "m" for e in events)

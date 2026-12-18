@@ -9,7 +9,6 @@ import pytest
 from app.domain.bootstrap import (
     BELLACO_PROMPT,
     REPORTER_PROMPT,
-    REVIEWER_PROMPT,
     SINVERGUENZA_PROMPT,
     TAJONASO_PROMPT,
 )
@@ -18,24 +17,6 @@ from app.llm.inspect_policy import check_linux, check_proxmox_path, check_window
 from app.llm.service import SYSTEM_PROMPT_BASE, SYSTEM_PROMPT_FULL_ACCESS, SYSTEM_PROMPT_READ_ONLY
 from app.prompts import load_prompt
 
-DEFAULT_SYSTEM_PROMPT_TEXT = (
-    "Find open ports on each given target IP: run_nmap -Pn -sT -T4 --open (no -sV), then "
-    "report_open_ports once per target. Don't guess services or call record_service - reviewer "
-    "does that. Stick to given targets, unless asked to find new ones: then discover_hosts with a "
-    "CIDR (e.g. 192.168.1.0/24), never a single IP. Scan everything, then report everything. If a "
-    "tool result carries a note that its target is outside the configured network discovery scope, "
-    "keep scanning it as usual but say so plainly in your summary - do not drop it silently. End "
-    "with a one-paragraph summary."
-)
-REVIEWER_PROMPT_TEXT = (
-    "Each message names a host and open ports to identify. Run run_nmap -Pn -sT -sV -T4 -p <ports>; "
-    "if it can't identify a port, try run_nc once. Call record_service for each service found. If "
-    "something looks suspicious, publish_message to task.sinverguenza with the host, port and what is "
-    "suspicious. A port you cannot identify is not suspicious by itself: mention it in your summary. If a "
-    "tool result carries a note that its target is outside the configured "
-    "network discovery scope, keep identifying it as usual but mention that in your summary. Reply "
-    "with one short summary sentence."
-)
 REPORTER_PROMPT_TEXT = (
     "You write reports - you never call another agent, investigate or change anything yourself; you "
     "only read tool output and save a Markdown report with save_report, then reply with one sentence."
@@ -92,9 +73,8 @@ SYSTEM_PROMPT_FULL_ACCESS_TEXT = SYSTEM_PROMPT_BASE_TEXT + (
 @pytest.mark.parametrize(
     ("actual", "expected"),
     [
-        (DEFAULT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT_TEXT),
+        (DEFAULT_SYSTEM_PROMPT, None),  # content changed deliberately on 2026-12-17: reviewer merged in
         (TAJONASO_PROMPT, None),  # content changed deliberately on 2026-11; length/shape checked below
-        (REVIEWER_PROMPT, REVIEWER_PROMPT_TEXT),
         (REPORTER_PROMPT, None),  # content changed deliberately on 2026-11-18 for per-network run reports
         (BELLACO_PROMPT, None),  # same: now records findings
         (SINVERGUENZA_PROMPT, None),  # same: now records findings
@@ -116,7 +96,7 @@ def test_run_report_prompts_use_the_findings_tool_and_the_run_end_request() -> N
 @pytest.mark.parametrize("prompt", [BELLACO_PROMPT, SINVERGUENZA_PROMPT])
 def test_inspectors_check_hosts_every_run_and_only_read_over_http(prompt) -> None:
     assert "also when the scan found nothing wrong" in prompt
-    assert "A result from reviewer" in prompt  # one arrives per host, so it must not start a full check
+    assert "reviewer" not in prompt  # merged into the discoverer
     assert "submit_http_form only to read" in prompt
     assert "info, low, medium, high or critical" in prompt
 
@@ -192,5 +172,11 @@ def test_load_prompt_raises_a_clear_error_for_a_missing_file() -> None:
 
 
 def test_an_unidentified_port_alone_does_not_start_an_investigation() -> None:
-    assert "A port you cannot identify is not suspicious by itself" in REVIEWER_PROMPT
+    assert "could not identify is not suspicious by itself" in DEFAULT_SYSTEM_PROMPT
     assert "without the routine check" in SINVERGUENZA_PROMPT
+
+
+def test_the_discoverer_identifies_services_itself_and_escalates() -> None:
+    for words in ("scan_host", "record_service", "task.sinverguenza", "discover_hosts"):
+        assert words in DEFAULT_SYSTEM_PROMPT
+    assert "report_open_ports" not in DEFAULT_SYSTEM_PROMPT

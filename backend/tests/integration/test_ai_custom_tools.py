@@ -96,10 +96,8 @@ async def test_command_tool_flags_a_private_target_outside_any_network_once_enab
 @pytest.mark.asyncio
 async def test_agents_are_seeded_and_validated(client: AsyncClient) -> None:
     agents = (await client.get("/api/ai-mode/agents")).json()
-    assert [a["name"] for a in agents] == [
-        "discoverer", "reviewer", "reporter", "bellaco", "sinverguenza", "tajonaso"
-    ]
-    assert agents[1]["subscribes"] == ["discovery.ports.found", "human.reviewer"]
+    assert [a["name"] for a in agents] == ["discoverer", "reporter", "bellaco", "sinverguenza", "tajonaso"]
+    assert agents[0]["publishes"] == ["result.#", "task.sinverguenza"]
 
     body = {"name": "summarizer", "subscribes": ["result.#"], "enabled_tools": ["publish_message"]}
     created = await client.post("/api/ai-mode/agents", json=body)
@@ -229,8 +227,7 @@ async def test_run_over_the_api_logs_bus_messages(
     import asyncio
 
     await client.put("/api/ai-mode/settings", json={"enabled": True})
-    # Every seeded agent but discoverer now reacts to its result (reviewer via discovery.ports.found,
-    # the rest via result.discoverer) - disable them all so only discoverer runs.
+    # Every seeded agent but discoverer reacts to its result - disable them all so only discoverer runs.
     agents = (await client.get("/api/ai-mode/agents")).json()
     for agent in agents:
         if agent["name"] != "discoverer":
@@ -318,7 +315,7 @@ async def test_schedule_settings_and_agent_status(
     assert status["run"] is None and status["schedule"]["schedule_enabled"] is False
     states = {a["name"]: a["state"] for a in status["agents"]}
     assert states == {
-        **{n: "stopped" for n in ("discoverer", "reviewer", "reporter", "bellaco", "sinverguenza")},
+        **{n: "stopped" for n in ("discoverer", "reporter", "bellaco", "sinverguenza")},
         "tajonaso": "disabled",  # seeded switched off
     }
 
@@ -353,7 +350,7 @@ async def test_schedule_settings_and_agent_status(
     states = {a["name"]: a["state"] for a in status["agents"]}
     assert states == {
         "discoverer": "working",
-        **{n: "waiting" for n in ("reviewer", "reporter", "bellaco", "sinverguenza")},
+        **{n: "waiting" for n in ("reporter", "bellaco", "sinverguenza")},
         "tajonaso": "disabled",  # seeded switched off
     }
     assert status["run"]["deadline_at"] > status["run"]["started_at"]
@@ -389,9 +386,9 @@ async def test_start_and_stop_one_agent_over_the_api(
     import asyncio
 
     agents = {a["name"]: a["id"] for a in (await client.get("/api/ai-mode/agents")).json()}
-    reviewer, discoverer = agents["reviewer"], agents["discoverer"]
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/stop")).status_code == 409  # nothing running
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/start")).status_code == 409  # AI Mode is off
+    bellaco, discoverer = agents["bellaco"], agents["discoverer"]
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/stop")).status_code == 409  # nothing running
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/start")).status_code == 409  # AI Mode is off
 
     await client.put("/api/ai-mode/settings", json={"enabled": True})
     network = (await client.post("/api/networks", json={"name": "lan", "cidr": "10.0.0.0/24"})).json()
@@ -418,23 +415,23 @@ async def test_start_and_stop_one_agent_over_the_api(
             await asyncio.sleep(0.02)
         assert await states() == expected
 
-    # Idle: Start on the reviewer begins a run with the reviewer first; the discoverer just waits.
-    started = await client.post(f"/api/ai-mode/agents/{reviewer}/start")
+    # Idle: Start on bellaco begins a run with bellaco first; the discoverer just waits.
+    started = await client.post(f"/api/ai-mode/agents/{bellaco}/start")
     assert started.status_code == 202
-    await until({"discoverer": "waiting", "reviewer": "working", "reporter": "waiting"})
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/start")).status_code == 409  # already running
+    await until({"discoverer": "waiting", "bellaco": "working", "reporter": "waiting"})
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/start")).status_code == 409  # already running
 
-    # Give the discoverer work too, so the run stays alive while the reviewer is stopped.
+    # Give the discoverer work too, so the run stays alive while bellaco is stopped.
     task = {"run_id": started.json()["run_id"], "topic": "task.discoverer", "text": "look at 10.0.0.5"}
     assert (await client.post("/api/ai-mode/messages", json=task)).status_code == 201
-    await until({"discoverer": "working", "reviewer": "working", "reporter": "waiting"})
+    await until({"discoverer": "working", "bellaco": "working", "reporter": "waiting"})
 
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/stop")).status_code == 202
-    await until({"discoverer": "working", "reviewer": "stopped", "reporter": "waiting"})
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/stop")).status_code == 409  # already stopped
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/stop")).status_code == 202
+    await until({"discoverer": "working", "bellaco": "stopped", "reporter": "waiting"})
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/stop")).status_code == 409  # already stopped
 
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/start")).status_code == 202  # rejoins this run
-    await until({"discoverer": "working", "reviewer": "waiting", "reporter": "waiting"})
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/start")).status_code == 202  # rejoins this run
+    await until({"discoverer": "working", "bellaco": "waiting", "reporter": "waiting"})
 
     run_id = started.json()["run_id"]
     assert (await client.post(f"/api/ai-mode/runs/{run_id}/stop")).status_code == 202
@@ -452,7 +449,7 @@ async def test_starting_one_agent_can_pass_an_explicit_target_it_never_discovere
     await client.put("/api/ai-mode/settings", json={"enabled": True})
     await client.post("/api/networks", json={"name": "lan", "cidr": "10.0.0.0/24"})
     agents = {a["name"]: a["id"] for a in (await client.get("/api/ai-mode/agents")).json()}
-    reviewer = agents["reviewer"]
+    bellaco = agents["bellaco"]
 
     async def slow(**kwargs: object) -> dict:
         await asyncio.sleep(30)
@@ -462,7 +459,7 @@ async def test_starting_one_agent_can_pass_an_explicit_target_it_never_discovere
 
     # Idle: the explicit target/message become the run's entry task for an undiscovered host.
     started = await client.post(
-        f"/api/ai-mode/agents/{reviewer}/start",
+        f"/api/ai-mode/agents/{bellaco}/start",
         json={"targets": ["10.0.0.99"], "message": "Look closely at this one host."},
     )
     assert started.status_code == 202
@@ -476,32 +473,32 @@ async def test_starting_one_agent_can_pass_an_explicit_target_it_never_discovere
             await asyncio.sleep(0.02)
         raise AssertionError(f"{name} never started working")
 
-    await until_working("reviewer")
+    await until_working("bellaco")
     task_message = next(
         m
         for m in (await client.get(f"/api/ai-mode/messages?run_id={run_id}")).json()
-        if m["topic"] == "task.reviewer"
+        if m["topic"] == "task.bellaco"
     )
     assert task_message["payload"]["text"] == "Look closely at this one host."
     assert task_message["payload"]["targets"] == ["10.0.0.99"]
 
-    # Give the discoverer work too, so the run stays alive once the reviewer is stopped - otherwise
+    # Give the discoverer work too, so the run stays alive once bellaco is stopped - otherwise
     # it would be the only agent with anything in flight, and stopping it would end the run outright.
     task = {"run_id": run_id, "topic": "task.discoverer", "text": "look at 10.0.0.5"}
     assert (await client.post("/api/ai-mode/messages", json=task)).status_code == 201
 
     # Mid-run: stop it, then restart it with a different explicit target - published straight to it.
-    assert (await client.post(f"/api/ai-mode/agents/{reviewer}/stop")).status_code == 202
+    assert (await client.post(f"/api/ai-mode/agents/{bellaco}/stop")).status_code == 202
     resumed = await client.post(
-        f"/api/ai-mode/agents/{reviewer}/start", json={"targets": ["10.0.0.77"]}
+        f"/api/ai-mode/agents/{bellaco}/start", json={"targets": ["10.0.0.77"]}
     )
     assert resumed.status_code == 202
     assert resumed.json()["run_id"] == run_id
-    await until_working("reviewer")
+    await until_working("bellaco")
     second_task = next(
         m
         for m in reversed((await client.get(f"/api/ai-mode/messages?run_id={run_id}")).json())
-        if m["topic"] == "task.reviewer"
+        if m["topic"] == "task.bellaco"
     )
     assert second_task["payload"]["targets"] == ["10.0.0.77"]
     assert second_task["payload"]["text"] == "Investigate: 10.0.0.77"

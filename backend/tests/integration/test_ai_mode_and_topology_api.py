@@ -33,6 +33,7 @@ async def test_ai_mode_settings_tools_and_gating(client: AsyncClient) -> None:
     assert enabled.pop("run_nmap") is True
     assert not any(enabled.values())
     assert {
+        "scan_host",
         "run_nc",
         "record_service",
         "report_open_ports",
@@ -197,7 +198,7 @@ async def test_reset_returns_ai_mode_to_defaults(
         json={"enabled": True, "temperature": 0.9, "system_prompt": "custom", "enabled_tools": ["run_nc"]},
     )
     schedule = {
-        "schedule_enabled": True, "schedule_interval_seconds": 3600, "schedule_entry_agent": "reviewer",
+        "schedule_enabled": True, "schedule_interval_seconds": 3600, "schedule_entry_agent": "reporter",
     }
     await client.put("/api/ai-mode/schedule", json=schedule)
     agents = (await client.get("/api/ai-mode/agents")).json()
@@ -220,7 +221,7 @@ async def test_reset_returns_ai_mode_to_defaults(
 
     settings = (await client.get("/api/ai-mode/settings")).json()
     assert settings["enabled"] is False and settings["temperature"] == 0.2 and settings["system_prompt"] == ""
-    assert settings["enabled_tools"] == ["run_nmap", "run_nc", "report_open_ports", "discover_hosts"]
+    assert settings["enabled_tools"] == ["scan_host", "record_service", "discover_hosts", "publish_message"]
     assert (await client.get("/api/ai-mode/schedule")).json()["schedule_enabled"] is False
     assert (await client.get("/api/ai-mode/runs")).json() == []
     # tajonaso's 150 HexStrike tools are themselves a seeded default and come back; the manually
@@ -230,7 +231,7 @@ async def test_reset_returns_ai_mode_to_defaults(
     assert (await client.get("/api/ai-mode/guardrails")).json() == []
     agents_after = (await client.get("/api/ai-mode/agents")).json()
     names = [a["name"] for a in agents_after]
-    assert names == ["discoverer", "reviewer", "reporter", "bellaco", "sinverguenza", "tajonaso"]
+    assert names == ["discoverer", "reporter", "bellaco", "sinverguenza", "tajonaso"]
     discoverer = next(a for a in agents_after if a["name"] == "discoverer")
     assert discoverer["display_name"] == "Master Discoverer"
     async with get_databases().app_session_factory() as session:
@@ -247,20 +248,20 @@ async def test_default_agent_enable_is_independent_of_global_ai_mode_switch(clie
     assert discoverer["display_name"] == "Master Discoverer"
 
     await client.put(f"/api/ai-mode/agents/{discoverer['id']}", json={**discoverer, "enabled": False})
-    schedule = {"schedule_enabled": True, "schedule_entry_agent": "reviewer"}
+    schedule = {"schedule_enabled": True, "schedule_entry_agent": "reporter"}
     await client.put("/api/ai-mode/schedule", json=schedule)
     await client.put("/api/ai-mode/settings", json={"enabled": True})
 
     status = (await client.get("/api/ai-mode/status")).json()
     by_name = {a["name"]: a for a in status["agents"]}
     assert by_name["discoverer"]["state"] == "disabled"
-    assert by_name["reviewer"]["state"] == "scheduled"
+    assert by_name["reporter"]["state"] == "scheduled"
 
     await client.put("/api/ai-mode/settings", json={"enabled": False})
     status = (await client.get("/api/ai-mode/status")).json()
     by_name = {a["name"]: a for a in status["agents"]}
     # global switch off: no agent is scheduled, enabled or not
-    assert by_name["reviewer"]["state"] == "stopped"
+    assert by_name["reporter"]["state"] == "stopped"
     assert by_name["discoverer"]["state"] == "disabled"
 
 
@@ -299,19 +300,19 @@ async def test_status_reports_the_llm_activity_while_a_model_call_is_in_flight(
 
 async def test_agent_workflow_patch_moves_and_toggles_without_touching_the_rest(client: AsyncClient) -> None:
     agents = (await client.get("/api/ai-mode/agents")).json()
-    reviewer = next(a for a in agents if a["name"] == "reviewer")
+    reporter = next(a for a in agents if a["name"] == "reporter")
     patched = await client.patch(
-        f"/api/ai-mode/agents/{reviewer['id']}/workflow",
+        f"/api/ai-mode/agents/{reporter['id']}/workflow",
         json={"workflow_x": 120.5, "workflow_y": 40, "enabled": False},
     )
     assert patched.status_code == 200
     body = patched.json()
     assert (body["workflow_x"], body["workflow_y"], body["enabled"]) == (120.5, 40, False)
-    assert body["system_prompt"] == reviewer["system_prompt"]
+    assert body["system_prompt"] == reporter["system_prompt"]
 
     # A full edit from the form (which does not know the canvas position) keeps the position.
     form = {k: v for k, v in body.items() if k not in ("id", "workflow_x", "workflow_y")}
-    kept = (await client.put(f"/api/ai-mode/agents/{reviewer['id']}", json=form)).json()
+    kept = (await client.put(f"/api/ai-mode/agents/{reporter['id']}", json=form)).json()
     assert (kept["workflow_x"], kept["workflow_y"]) == (120.5, 40)
 
 
@@ -403,8 +404,8 @@ async def test_bus_health_reports_limits_held_approvals_and_problems(client: Asy
                     deliveries=[AiMessageDelivery(recipient="reporter", state="dropped")],
                 ),
                 AiMessage(
-                    run_id=run.id, topic="result.reviewer", sender="reviewer", correlation_id="c", hops=2,
-                    status="held", ts=old,
+                    run_id=run.id, topic="result.sinverguenza", sender="sinverguenza", correlation_id="c",
+                    hops=2, status="held", ts=old,
                 ),
                 AiMessage(
                     run_id=run.id, topic="approval.tool.bellaco", sender="bellaco", correlation_id="c",
@@ -425,10 +426,10 @@ async def test_bus_health_reports_limits_held_approvals_and_problems(client: Asy
     assert health["hops"] == {"used": 3, "limit": 8}
     assert health["seconds"]["limit"] == 600 and 140 < health["seconds"]["used"] < 200
     assert {(h["topic"], h["overdue"]) for h in health["held"]} == {
-        ("result.reviewer", True), ("approval.tool.bellaco", False),
+        ("result.sinverguenza", True), ("approval.tool.bellaco", False),
     }
     by_agent = {a["name"]: a for a in health["agents"]}
-    assert by_agent["reviewer"]["held"] == 1 and by_agent["bellaco"]["held"] == 1
+    assert by_agent["sinverguenza"]["held"] == 1 and by_agent["bellaco"]["held"] == 1
     assert by_agent["reporter"]["dropped"] == 1
     assert {(p["kind"], p["reason"]) for p in health["problems"]} == {
         ("rejected", "too broad"), ("dropped", "reporter was stopped before it handled this message"),

@@ -595,7 +595,7 @@ function DiscoveryTab({ initial, update }: { initial: AiModeSettings; update: Re
         </label>
         <p className="mt-2 text-xs text-red-800 dark:text-red-300">
           <strong>Off by default, and it should almost always stay off.</strong> A single-target tool
-          (run_nmap, run_nc, record_service, report_open_ports, submit_http_form, and any custom or
+          (scan_host, run_nmap, run_nc, record_service, report_open_ports, submit_http_form, and any custom or
           Tajonaso tool's target/ip/host) normally refuses any address outside your registered networks,
           and refuses a public address unconditionally. Turning this on - together with "Allow scanning
           private ranges outside configured networks" above, which must also be on - lifts that second

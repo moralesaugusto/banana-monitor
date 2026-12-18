@@ -64,7 +64,7 @@ async def test_scan_host_returns_none_when_nmap_not_installed() -> None:
 _SERVICE_XML = """<?xml version="1.0"?>
 <nmaprun><host><ports>
   <port protocol="tcp" portid="22"><state state="open"/>
-    <service name="ssh" product="OpenSSH" version="9.2"/></port>
+    <service name="ssh" product="OpenSSH" version="9.2" method="probed" conf="10"/></port>
   <port protocol="tcp" portid="443"><state state="open"/>
     <service name="http" tunnel="ssl" product="nginx"/></port>
   <port protocol="tcp" portid="23"><state state="closed"/><service name="telnet"/></port>
@@ -83,7 +83,7 @@ def test_build_service_scan_args_is_aggressive_and_unprivileged() -> None:
 def test_parse_service_scan_xml_keeps_only_open_ports() -> None:
     parsed = nmap_scan.parse_service_scan_xml(_SERVICE_XML)
     assert set(parsed) == {22, 443}
-    assert parsed[22]["product"] == "OpenSSH"
+    assert parsed[22]["product"] == "OpenSSH" and parsed[22]["method"] == "probed"
     assert nmap_scan.service_type_for(parsed[443], 443) == "https"
     assert nmap_scan.service_type_for(parsed[22], 22) == "tcp"
 

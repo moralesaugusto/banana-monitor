@@ -6,13 +6,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.enums import EventSeverity
 from app.domain.models import (
+    DISCOVERER_TOOLS,
     AiAgent,
     AiCustomTool,
     AiMcpServer,
     AiModeSettings,
     AssistantConfig,
     DiscoverySettings,
+    Event,
     Site,
     TelegramConfig,
 )
@@ -77,30 +80,6 @@ async def ensure_default_ai_mode_settings(session: AsyncSession) -> AiModeSettin
     await session.commit()
     await session.refresh(settings)
     return settings
-
-
-LEGACY_REVIEWER_PROMPT = (
-    "You are a reviewer agent in a home-LAN monitoring platform. You receive a message each time "
-    "another agent records a service. Check it is plausible: if the port is open, use run_nc once "
-    "to read its banner and compare with the claimed service type. If the claimed service type is "
-    "https or another TLS port and a plain run_nc call returns nothing, that is expected - retry once "
-    "with tls set rather than repeating the same plain call. Reply with one short sentence: confirmed, "
-    "or what looks wrong."
-)
-LEGACY_REVIEWER_PROMPT_PRE_NMAP = (
-    "You are a reviewer agent in a home-LAN monitoring platform. You receive a message each time "
-    "another agent records a service. Check it is plausible: if the port is open, use run_nc once "
-    "to read its banner and compare with the claimed service type. If the claimed service type is "
-    "https or another TLS port and a plain run_nc call returns nothing, that is expected - retry once "
-    "with tls set rather than repeating the same plain call. If it looks right, reply with one short "
-    "sentence: confirmed. If something looks wrong - the banner doesn't match the claimed service, an "
-    "open port doesn't answer at all, or anything else is off - first call publish_message with topic "
-    "task.sinverguenza and a short message naming the host, the port, and exactly what looks wrong, so "
-    "it gets investigated, then reply with one short sentence summarizing what you found."
-)
-"""The reviewer prompt as it stood before it took over service identification from discoverer -
-frozen so the nmap-handoff backfill can tell an unedited install apart from a customized one."""
-REVIEWER_PROMPT = load_prompt("reviewer")
 
 
 LEGACY_REPORTER_PROMPT = (
@@ -198,8 +177,11 @@ def security_agents() -> list[AiAgent]:
             temperature=0.2,
             max_iterations=iterations,
             enabled_tools=tools,
-            subscribes=[f"task.{name}", f"human.{name}", "result.reviewer", "result.discoverer"],
+            subscribes=[f"task.{name}", f"human.{name}", "result.discoverer"],
             publishes=["result.#"],
+            # Both inspect hosts by logging in, so they may use the pool: the logins saved in the setup
+            # wizard and credentials marked for agents. Tajonaso stays host-bound only.
+            credential_scope="pool",
             **extra,
         )
 
@@ -246,8 +228,7 @@ async def ensure_default_telegram_config(session: AsyncSession) -> TelegramConfi
 
 async def ensure_default_agents(session: AsyncSession) -> None:
     """Seeds the `discoverer` agent from the single-agent AI Mode settings (so an
-    existing install keeps its prompt, model and tools), an example `reviewer`
-    that listens for what the discoverer records, the `reporter` and the two
+    existing install keeps its prompt, model and tools), the `reporter` and the two
     security agents. An install that predates the security agents gets them once."""
     settings = await ensure_default_ai_mode_settings(session)
     changed = False
@@ -257,24 +238,13 @@ async def ensure_default_agents(session: AsyncSession) -> None:
                 AiAgent(
                     name="discoverer",
                     display_name="Master Discoverer",
-                    role="Finds open ports on a host",
+                    role=DISCOVERER_ROLE,
                     system_prompt=settings.system_prompt,
                     model_override=settings.model_override,
                     temperature=settings.temperature,
                     max_iterations=settings.max_iterations,
                     enabled_tools=list(settings.enabled_tools),
                     subscribes=["task.discoverer", "human.discoverer"],
-                    publishes=["result.#"],
-                ),
-                AiAgent(
-                    name="reviewer",
-                    display_name="Reviewer",
-                    role="Identifies and records the services behind open ports",
-                    system_prompt=REVIEWER_PROMPT,
-                    temperature=0.2,
-                    max_iterations=20,
-                    enabled_tools=["run_nmap", "run_nc", "record_service", "publish_message"],
-                    subscribes=["discovery.ports.found", "human.reviewer"],
                     publishes=["result.#", "task.sinverguenza"],
                 ),
                 reporter_agent(),
@@ -317,6 +287,11 @@ async def ensure_default_agents(session: AsyncSession) -> None:
     if not settings.tajonaso_seeded:
         await _seed_tajonaso(session)
         settings.tajonaso_seeded = True
+        changed = True
+    # Last: the earlier backfills still add reviewer topics, which this removes.
+    if not settings.reviewer_merged_into_discoverer:
+        await _merge_reviewer_into_discoverer(session)
+        settings.reviewer_merged_into_discoverer = True
         changed = True
     if changed:
         await session.commit()
@@ -383,33 +358,16 @@ settings.enabled_tools an administrator had already changed before AI Mode was e
 
 
 async def _seed_reviewer_nmap_handoff(session: AsyncSession) -> None:
-    """Deep service identification moved from discoverer to reviewer (see internal notes): runs
-    once. reviewer additively gets run_nmap and record_service (never removed if already customized),
-    its subscription moves from discovery.service.found to discovery.ports.found and its prompt and
-    loop limit are upgraded only if neither was ever edited. discoverer additively gets
-    report_open_ports, but only if its tool list still exactly matches the old stock default -
-    otherwise it was already seeded with (or customized to) something else and is left alone; its
-    prompt is not touched here either way, since DEFAULT_SYSTEM_PROMPT (llm/agent.py) already takes
-    effect for any install that left discoverer's own prompt blank. A renamed or deleted agent is
-    left alone, same as every other backfill in this file."""
-    reviewer = await session.scalar(select(AiAgent).where(AiAgent.name == "reviewer"))
-    if reviewer is not None:
-        for tool in ("run_nmap", "record_service"):
-            if tool not in reviewer.enabled_tools:
-                reviewer.enabled_tools = [*reviewer.enabled_tools, tool]
-        if reviewer.subscribes == ["discovery.service.found", "human.reviewer"]:
-            reviewer.subscribes = ["discovery.ports.found", "human.reviewer"]
-        if reviewer.system_prompt == LEGACY_REVIEWER_PROMPT_PRE_NMAP:
-            reviewer.system_prompt = REVIEWER_PROMPT
-        if reviewer.max_iterations == 6:
-            reviewer.max_iterations = 20
+    """Gave discoverer report_open_ports when service identification moved to the reviewer, if its tool
+    list still exactly matched the old stock default. The reviewer itself was later merged back into the
+    discoverer (_merge_reviewer_into_discoverer), so only this part is left; it runs once."""
     discoverer = await session.scalar(select(AiAgent).where(AiAgent.name == "discoverer"))
     if discoverer is not None and discoverer.enabled_tools == _LEGACY_DISCOVERER_TOOLS:
         discoverer.enabled_tools = [*discoverer.enabled_tools, "report_open_ports"]
 
 
 async def _seed_cross_agent_subscriptions(session: AsyncSession) -> None:
-    """bellaco and sinverguenza get result.reviewer and result.discoverer added to their
+    """bellaco and sinverguenza get result.discoverer added to their
     subscriptions, and reporter gets result.discoverer, so the whole team reacts to a plain
     discovery/review pass rather than only an explicit task or reviewer's narrow escalation - added
     once, additively, same one-shot pattern as every other backfill in this file. A renamed/deleted
@@ -417,7 +375,7 @@ async def _seed_cross_agent_subscriptions(session: AsyncSession) -> None:
     for name in SECURITY_AGENT_NAMES:
         agent = await session.scalar(select(AiAgent).where(AiAgent.name == name))
         if agent is not None:
-            missing = [t for t in ("result.reviewer", "result.discoverer") if t not in agent.subscribes]
+            missing = [t for t in ("result.discoverer",) if t not in agent.subscribes]
             if missing:
                 agent.subscribes = [*agent.subscribes, *missing]
     reporter = await session.scalar(select(AiAgent).where(AiAgent.name == "reporter"))
@@ -487,25 +445,72 @@ async def _merge_maestro_into_sinverguenza(session: AsyncSession) -> None:
             reporter.system_prompt = REPORTER_PROMPT
 
 
-async def _seed_reviewer_escalation(session: AsyncSession) -> None:
-    """reviewer gets permission (publishes + the publish_message tool) to hand a bad finding to
-    sinverguenza instead of it being a dead end, and reporter learns to acknowledge a reviewer
-    sanity-check without writing a report for it - added once; a renamed/deleted agent or an
-    already-edited prompt is left alone, same as _seed_security_agents."""
+DISCOVERER_ROLE = "Finds the open ports on each host and identifies the services behind them"
+OLD_DISCOVERER_TOOLS = {"run_nmap", "run_nc", "report_open_ports"}
+"""The discovery tools before the merge; scan_host replaces them."""
+PRE_MERGE_PROMPT_HASHES = {
+    "discoverer": "5b18be292a5d7fd0",
+    "bellaco": "8b5057e07392ef10",
+    "sinverguenza": "6fd7fae64d26f400",
+}
+"""sha256 prefixes of the stock prompts before the merge, so it can tell an unedited prompt from an edited
+one. The discoverer's stock prompt is normally stored empty (DEFAULT_SYSTEM_PROMPT applies)."""
+
+
+def _unedited(agent: AiAgent) -> bool:
+    digest = hashlib.sha256(agent.system_prompt.encode()).hexdigest()[:16]
+    if agent.name == "discoverer" and not agent.system_prompt:
+        return True
+    return digest == PRE_MERGE_PROMPT_HASHES[agent.name]
+
+
+async def _merge_reviewer_into_discoverer(session: AsyncSession) -> None:
+    """The reviewer was merged into the discoverer (see internal notes). Runs once: deletes the reviewer,
+    gives the discoverer scan_host and the reviewer's escalation path, and drops result.reviewer from every
+    subscription. Stock prompts are replaced; an edited discoverer prompt is kept and an event asks the
+    administrator to review it, since it may still tell the agent to hand ports to the reviewer."""
     reviewer = await session.scalar(select(AiAgent).where(AiAgent.name == "reviewer"))
     if reviewer is not None:
-        if "task.sinverguenza" not in reviewer.publishes:
-            reviewer.publishes = [*reviewer.publishes, "task.sinverguenza"]
-        if "publish_message" not in reviewer.enabled_tools:
-            reviewer.enabled_tools = [*reviewer.enabled_tools, "publish_message"]
-        if reviewer.system_prompt == LEGACY_REVIEWER_PROMPT:
-            reviewer.system_prompt = REVIEWER_PROMPT
+        await session.delete(reviewer)
+    discoverer = await session.scalar(select(AiAgent).where(AiAgent.name == "discoverer"))
+    if discoverer is not None:
+        if _unedited(discoverer):
+            discoverer.system_prompt = ""  # DEFAULT_SYSTEM_PROMPT, the merged prompt
+            if OLD_DISCOVERER_TOOLS & set(discoverer.enabled_tools):
+                kept = OLD_DISCOVERER_TOOLS | set(DISCOVERER_TOOLS)
+                extra = [t for t in discoverer.enabled_tools if t not in kept]
+                discoverer.enabled_tools = [*DISCOVERER_TOOLS, *extra]
+            discoverer.role = DISCOVERER_ROLE
+        else:
+            missing = [t for t in DISCOVERER_TOOLS if t not in discoverer.enabled_tools]
+            discoverer.enabled_tools = [*discoverer.enabled_tools, *missing]
+            session.add(
+                Event(
+                    source="ai",
+                    severity=EventSeverity.WARNING,
+                    category="ai_agents",
+                    message=(
+                        "The Reviewer agent was merged into the Master Discoverer, which now identifies "
+                        "services itself with scan_host. Its prompt was edited, so it was kept: check that "
+                        "it no longer hands open ports to the reviewer."
+                    ),
+                )
+            )
+        if "task.sinverguenza" not in discoverer.publishes:
+            discoverer.publishes = [*discoverer.publishes, "task.sinverguenza"]
+    for agent in await session.scalars(select(AiAgent)):
+        if "result.reviewer" in agent.subscribes:
+            agent.subscribes = [t for t in agent.subscribes if t != "result.reviewer"]
+        if agent.name in SECURITY_AGENT_NAMES and _unedited(agent):
+            agent.system_prompt = load_prompt(agent.name)
+
+
+async def _seed_reviewer_escalation(session: AsyncSession) -> None:
+    """Taught an unedited reporter prompt to acknowledge a reviewer sanity-check without writing a report.
+    The reviewer's own part went away with the reviewer (_merge_reviewer_into_discoverer); runs once."""
     reporter = await session.scalar(select(AiAgent).where(AiAgent.name == "reporter"))
-    if reporter is not None:
-        if "result.reviewer" not in reporter.subscribes:
-            reporter.subscribes = [*reporter.subscribes, "result.reviewer"]
-        if reporter.system_prompt == REPORTER_PROMPT_PRE_REVIEWER:
-            reporter.system_prompt = REPORTER_PROMPT
+    if reporter is not None and reporter.system_prompt == REPORTER_PROMPT_PRE_REVIEWER:
+        reporter.system_prompt = REPORTER_PROMPT
 
 
 async def _seed_form_tool(session: AsyncSession) -> None:
@@ -542,7 +547,7 @@ def reporter_agent() -> AiAgent:
         max_iterations=6,
         enabled_tools=list(REPORTER_TOOLS),
         subscribes=[
-            "task.reporter", "human.reporter", "result.reviewer", "result.discoverer",
+            "task.reporter", "human.reporter", "result.discoverer",
             *SECURITY_RESULT_TOPICS,
         ],
         publishes=["result.#"],

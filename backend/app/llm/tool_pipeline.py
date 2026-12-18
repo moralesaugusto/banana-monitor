@@ -22,6 +22,7 @@ from app.domain.models import AiAgent, AiCustomTool, AiGuardrail, Integration
 from app.llm.agent_tools import (
     ALL_TOOL_NAMES,
     WEB_TOOL_NAMES,
+    _port_list,
     _validate_scan_cidr,
     _validate_target,
     nc_port,
@@ -160,6 +161,14 @@ async def _check_nmap(
     return "pass", f"{_scope_phrase(ip, in_scope)}, and every flag and the port list are allowed."
 
 
+async def _check_scan_host(
+    session: AsyncSession, databases: Databases, arguments: dict[str, Any], command: list[str]
+) -> Gate:
+    ip, in_scope = await _target(arguments, "target", databases)
+    _port_list(arguments.get("ports"))
+    return "pass", f"{_scope_phrase(ip, in_scope)}, and the port list is allowed."
+
+
 async def _check_nc(
     session: AsyncSession, databases: Databases, arguments: dict[str, Any], command: list[str]
 ) -> Gate:
@@ -246,6 +255,7 @@ async def _check_proxmox(
 
 
 _CHECKS: dict[str, Callable[[AsyncSession, Databases, dict[str, Any], list[str]], Awaitable[Gate]]] = {
+    "scan_host": _check_scan_host,
     "run_nmap": _check_nmap,
     "run_nc": _check_nc,
     "record_service": _check_ip_field,

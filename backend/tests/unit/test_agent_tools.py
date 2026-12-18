@@ -8,6 +8,7 @@ from app.llm.agent import create_run
 from app.llm.bus import Envelope
 from app.llm.orchestrator import _message_text as message_text
 from app.llm.orchestrator import run_agent
+from tests.fixtures.agent_team import seed_team_with_port_reviewer
 
 
 @pytest.fixture
@@ -25,10 +26,9 @@ async def databases():
     await dbs.dispose()
 
 
-async def _solo_discoverer(databases) -> None:
-    """These tests exercise one agent; every other seeded agent now reacts to discoverer's result too
-    (reviewer via discovery.ports.found, the rest via result.discoverer)."""
-    from sqlalchemy import update
+async def _solo_discoverer(databases, add_tools: tuple[str, ...] = ()) -> None:
+    """These tests exercise one agent; every other seeded agent reacts to discoverer's result too."""
+    from sqlalchemy import select, update
 
     from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent
@@ -38,6 +38,8 @@ async def _solo_discoverer(databases) -> None:
         await session.execute(
             update(AiAgent).where(AiAgent.name != "discoverer").values(enabled=False)
         )
+        discoverer = await session.scalar(select(AiAgent).where(AiAgent.name == "discoverer"))
+        discoverer.enabled_tools = [*discoverer.enabled_tools, *add_tools]
         await session.commit()
 
 
@@ -239,7 +241,7 @@ async def test_agent_run_is_persisted_step_by_step(databases, monkeypatch: pytes
         return replies.pop(0)
 
     monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
-    await _solo_discoverer(databases)
+    await _solo_discoverer(databases, ("report_open_ports",))
     run_id = await create_run(databases, ["192.168.50.7"], dry_run=False)
     await run_agent(databases, run_id)
 
@@ -365,7 +367,7 @@ async def test_failed_tool_call_keeps_the_models_arguments_in_the_trace(database
         return replies.pop(0)
 
     monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
-    await _solo_discoverer(databases)
+    await _solo_discoverer(databases, ("report_open_ports",))
     run_id = await create_run(databases, ["192.168.50.7"], dry_run=False)
     await run_agent(databases, run_id)
 
@@ -381,11 +383,10 @@ async def test_two_agents_coordinate_over_the_bus(databases, monkeypatch: pytest
     which announces discovery.service.found again - but reviewer does not react to its own finding."""
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiMessage, AiRunStep
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         # reporter/bellaco/sinverguenza now also react to result.reviewer and result.discoverer -
         # out of scope for this two-agent test.
         await session.execute(
@@ -454,11 +455,10 @@ async def test_an_agents_own_time_budget_stops_it_without_ending_the_run(
 
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiMessage, AiRun
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(
             update(AiAgent)
             .where(AiAgent.name.in_(["discoverer", "reviewer", "reporter", "sinverguenza"]))
@@ -500,9 +500,8 @@ async def test_message_approval_gate_holds_and_applies_edits(
     from app.llm.orchestrator import Decision, get_context
 
     async with databases.app_session_factory() as session:
-        from app.domain.bootstrap import ensure_default_agents
 
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(
             update(AiAgent).where(AiAgent.name == "reviewer").values(enabled=False)
         )
@@ -548,12 +547,11 @@ async def test_tool_approval_gate_rejection_is_returned_to_the_agent(
 
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiMessage, AiRunStep
     from app.llm.orchestrator import Decision, get_context
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(update(AiAgent).where(AiAgent.name == "reviewer").values(enabled=False))
         await session.execute(
             update(AiAgent).where(AiAgent.name == "discoverer").values(require_approval="tools")
@@ -595,11 +593,10 @@ async def test_tool_approval_gate_rejection_is_returned_to_the_agent(
 async def test_each_agent_calls_its_own_host_and_model(databases, monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlalchemy import update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(
             update(AiAgent)
             .where(AiAgent.name == "reviewer")
@@ -631,6 +628,9 @@ async def test_dry_run_still_announces_so_other_agents_react(
     from sqlalchemy import select
 
     from app.domain.models import AiMessage
+
+    async with databases.app_session_factory() as session:
+        await seed_team_with_port_reviewer(session)
 
     async def fake(**kwargs: object) -> dict:
         system = kwargs["messages"][0]["content"]  # type: ignore[index]
@@ -733,11 +733,10 @@ async def test_an_agent_that_exhausts_its_budget_tells_the_reporter_the_real_tar
     involved from nothing - the actual target list travels with the "stopped at the limit" result."""
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiMessage
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         # Only bellaco needs to run for this test; nothing else should react to its result.
         await session.execute(
             update(AiAgent).where(AiAgent.name.not_in(["bellaco"])).values(enabled=False)
@@ -1046,12 +1045,11 @@ async def test_reporter_falls_back_to_a_plain_snapshot_report_when_its_own_llm_c
     status: error with nothing salvaged - a plain snapshot-based report is still better than nothing."""
     from sqlalchemy import select
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import Report
     from app.llm.client import LLMRequestError
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
 
     async def fake(**kwargs: object) -> dict:
         raise LLMRequestError("ReadTimeout (no response within 120s)")
@@ -1209,7 +1207,7 @@ async def test_tool_calls_from_one_model_reply_run_concurrently(
         return {"exit_code": 0, "output": "ok"}
 
     replies = [
-        _reply(calls=[("run_nmap", f'{{"target": "192.168.50.{n}", "flags": []}}') for n in range(1, 7)]),
+        _reply(calls=[("scan_host", f'{{"target": "192.168.50.{n}"}}') for n in range(1, 7)]),
         _reply(content="done"),
     ]
 
@@ -1254,12 +1252,11 @@ async def test_a_failed_agent_still_answers_so_the_agents_waiting_for_it_start(
 ) -> None:
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiMessage
     from app.llm.client import LLMRequestError
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         others = AiAgent.name.not_in(["discoverer", "bellaco"])
         await session.execute(update(AiAgent).where(others).values(enabled=False))
         await session.execute(
@@ -1350,12 +1347,12 @@ async def test_remember_prunes_the_oldest_entry_once_over_the_global_cap(databas
 async def test_remember_prunes_to_an_agents_own_override_instead_of_the_global_cap(databases) -> None:
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents, ensure_default_ai_mode_settings
+    from app.domain.bootstrap import ensure_default_ai_mode_settings
     from app.domain.models import AiAgent, AiAgentMemory
 
     async with databases.app_session_factory() as session:
         (await ensure_default_ai_mode_settings(session)).memory_max_entries_per_agent = 30
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(
             update(AiAgent).where(AiAgent.name == "bellaco").values(memory_max_entries_override=2)
         )
@@ -1413,11 +1410,10 @@ async def test_memory_is_injected_into_the_system_prompt_only_when_remember_is_e
 ) -> None:
     from sqlalchemy import select, update
 
-    from app.domain.bootstrap import ensure_default_agents
     from app.domain.models import AiAgent, AiAgentMemory
 
     async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(update(AiAgent).where(AiAgent.name != "discoverer").values(enabled=False))
         session.add(AiAgentMemory(agent_name="discoverer", content="host1's slow clock is expected"))
         await session.commit()
@@ -1482,13 +1478,13 @@ async def test_memory_context_always_includes_at_least_the_newest_note_truncated
 async def test_memory_context_uses_an_agents_own_inject_override(databases) -> None:
     from sqlalchemy import update
 
-    from app.domain.bootstrap import ensure_default_agents, ensure_default_ai_mode_settings
+    from app.domain.bootstrap import ensure_default_ai_mode_settings
     from app.domain.models import AiAgent, AiAgentMemory
     from app.llm.orchestrator import _memory_context
 
     async with databases.app_session_factory() as session:
         (await ensure_default_ai_mode_settings(session)).memory_max_inject_chars = 2000
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.execute(
             update(AiAgent).where(AiAgent.name == "bellaco").values(memory_max_inject_chars_override=10)
         )
@@ -1513,3 +1509,21 @@ async def test_run_nmap_does_not_pass_on_a_port_numbers_usual_name_as_the_servic
     assert detected["output"] == lines.replace("afs3-callback?", "unknown")
     plain = await agent_tools.run_nmap(databases, {"target": "127.0.0.1", "flags": ["-sT"]})
     assert "does not show what is running" in " ".join(plain["output"].split())
+
+
+@pytest.mark.asyncio
+async def test_a_run_does_not_offer_a_tool_whose_program_is_missing(databases, monkeypatch) -> None:
+    sent: list[dict] = []
+
+    async def fake(**kwargs: object) -> dict:
+        sent.append(kwargs)
+        return _reply("done")
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    monkeypatch.setattr("app.llm.orchestrator.tools_missing_a_program", lambda: {"run_nmap"})
+    await _solo_discoverer(databases, ("run_nmap", "run_nc"))
+    run_id = await create_run(databases, ["192.168.50.7"], dry_run=True)
+    await run_agent(databases, run_id)
+
+    offered = [t["function"]["name"] for t in sent[0]["tools"]]
+    assert "run_nc" in offered and "scan_host" in offered and "run_nmap" not in offered

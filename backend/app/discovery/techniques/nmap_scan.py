@@ -143,7 +143,8 @@ def build_service_scan_args(ip: str, ports: list[int], tuning: NmapTuning) -> li
 
 
 def parse_service_scan_xml(xml_text: str) -> dict[int, dict[str, str]]:
-    """port -> {name, product, version, extrainfo, tunnel} for open ports only."""
+    """port -> {name, product, version, extrainfo, tunnel, method} for open ports only. method is "probed"
+    when nmap recognised the service and "table" when it only looked the port number up."""
     host = ET.fromstring(xml_text).find("host")
     if host is None:
         return {}
@@ -156,7 +157,7 @@ def parse_service_scan_xml(xml_text: str) -> dict[int, dict[str, str]]:
             continue
         info = {
             key: value
-            for key in ("name", "product", "version", "extrainfo", "tunnel")
+            for key in ("name", "product", "version", "extrainfo", "tunnel", "method")
             if (value := service_el.get(key))
         }
         if info:

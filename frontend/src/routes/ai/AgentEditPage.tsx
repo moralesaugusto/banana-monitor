@@ -342,7 +342,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                 <input
                   className={inputClasses}
                   value={draft.name}
-                  placeholder="reviewer"
+                  placeholder="inspector"
                   disabled={initial !== null}
                   onChange={(e) => set('name', e.target.value)}
                 />
@@ -798,7 +798,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                 <input
                   className={`${inputClasses} font-mono`}
                   value={subscribes}
-                  placeholder="task.reviewer, discovery.#"
+                  placeholder="task.inspector, discovery.#"
                   onChange={(e) => {
                     setSaved(false)
                     setSubscribes(e.target.value)

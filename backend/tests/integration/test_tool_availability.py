@@ -52,6 +52,15 @@ async def test_builtin_tools_report_their_binary(client: AsyncClient) -> None:
     assert tools["discover_hosts"]["status"] == "ok"
     assert tools["run_nc"]["status"] == "missing" and "nc is not on PATH" in tools["run_nc"]["detail"]
     assert tools["remember"]["status"] == "ok"
+    assert tools["scan_host"] == {**tools["scan_host"], "status": "ok", "detail": "Built in, using nmap"}
+
+
+async def test_without_nmap_only_the_raw_nmap_tool_is_missing(client: AsyncClient, monkeypatch) -> None:
+    monkeypatch.setattr(tool_availability.shutil, "which", lambda exe: None)
+    tools = await _availability(client)
+    assert tools["run_nmap"]["status"] == "missing"
+    assert tools["discover_hosts"]["status"] == "ok"  # Banana's own sweep, no nmap needed
+    assert (tools["scan_host"]["status"], tools["scan_host"]["detail"]) == ("ok", "Built in, without nmap")
 
 
 async def test_custom_tools_are_checked_by_binary_and_by_what_the_mcp_server_offers(

@@ -10,6 +10,7 @@ export interface DiscoverySettings {
   max_retries: number
   version_intensity: number
   ai_mode_enabled: boolean
+  nmap_installed: boolean
   ssh_hostkey_approval: boolean
   ssh_hostkey_auto_repin: boolean
   auto_accept_services: boolean

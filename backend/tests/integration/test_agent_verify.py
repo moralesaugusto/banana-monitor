@@ -149,12 +149,12 @@ async def test_messaging_warnings(client):
 
 async def test_name_uniqueness_ignores_the_agent_itself(client):
     agents = (await client.get("/api/ai-mode/agents")).json()
-    reviewer = next(a for a in agents if a["name"] == "reviewer")
-    body = _agent(name="reviewer")
+    reporter_row = next(a for a in agents if a["name"] == "reporter")
+    body = _agent(name="reporter")
 
     _, checks = await _verify(client, body)
     assert checks["name"]["status"] == "fail"
-    _, checks = await _verify(client, body, agent_id=reviewer["id"])
+    _, checks = await _verify(client, body, agent_id=reporter_row["id"])
     assert checks["name"]["status"] == "ok"
 
 

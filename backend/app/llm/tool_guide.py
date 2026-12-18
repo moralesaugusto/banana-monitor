@@ -13,6 +13,7 @@ from app.llm.agent_tools import (
     MAX_REDIRECTS,
     NC_TIMEOUT_SECONDS,
     NMAP_TIMEOUT_SECONDS,
+    PROBE_CONCURRENCY,
     WEB_TIMEOUT_SECONDS,
 )
 from app.llm.inspect_tools import HTTP_TIMEOUT_SECONDS
@@ -43,6 +44,19 @@ _NO_CREDENTIAL = (
 )
 
 TOOL_GUIDES: dict[str, ToolGuide] = {
+    "scan_host": ToolGuide(
+        "lan",
+        "Connects from the Banana host to the target's TCP ports and reads what answers. With nmap installed "
+        "(and allowed in Settings > General) nmap -sV names the open ports, with no shell; ports it cannot "
+        "name, or every port without nmap, get Banana's own Python probes.",
+        (
+            _TARGET,
+            "Ports may only contain digits, commas and dashes.",
+            f"At most {PROBE_CONCURRENCY} ports are probed at once.",
+            "Probes never send credentials and do not verify certificates, because many home services "
+            "self-sign.",
+        ),
+    ),
     "run_nmap": ToolGuide(
         "local_program",
         "Runs the nmap program on the Banana host with no shell. The model's flags become its command line.",

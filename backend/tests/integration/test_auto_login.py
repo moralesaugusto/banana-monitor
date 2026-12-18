@@ -211,6 +211,7 @@ async def test_no_credential_is_sent_until_the_host_key_is_approved(
     databases = get_databases()
     device_id = await _unmanaged_device(databases, network_id)
     port = ssh_test_server.get_port()
+    await _approval(databases, True)
 
     with patch("app.discovery.auto_login._try_ssh_login", AsyncMock(return_value=True)) as login:
         await attempt_ssh_auto_login(databases, network_id, "127.0.0.1", device_id, port=port)
@@ -497,3 +498,7 @@ async def test_a_rejected_login_is_reported_on_the_host_key_until_one_works(clie
     finally:
         server.close()
         await server.wait_closed()
+
+
+async def test_a_new_installation_approves_ssh_host_keys_automatically(client: AsyncClient) -> None:
+    assert (await client.get("/api/system/discovery-settings")).json()["ssh_hostkey_approval"] is False

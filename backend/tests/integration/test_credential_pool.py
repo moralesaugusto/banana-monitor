@@ -11,7 +11,11 @@ from app.credentials.crypto import get_secret_box
 from app.credentials.models import CredentialsBase
 from app.credentials.service import CredentialService
 from app.db.session import get_databases
-from app.domain.bootstrap import ensure_default_ai_mode_settings, ensure_default_site
+from app.domain.bootstrap import (
+    ensure_default_ai_mode_settings,
+    ensure_default_discovery_settings,
+    ensure_default_site,
+)
 from app.domain.enums import CredentialType, DeviceType
 from app.domain.models import AiAgent, Device, Event, Integration, SshHostKey
 from app.domain.models import Base as AppBase
@@ -104,6 +108,12 @@ async def _set_flags(dbs, **flags: bool) -> None:
         await session.commit()
 
 
+async def _require_host_key_approval(dbs) -> None:
+    async with dbs.app_session_factory() as session:
+        (await ensure_default_discovery_settings(session)).ssh_hostkey_approval = True
+        await session.commit()
+
+
 async def _call(dbs, port: int, name: str = "ssh_readonly", **extra):
     arguments = {"host": "127.0.0.1", "port": port, "command": "uname -a", **extra}
     return await agent_tools.dispatch(dbs, name, arguments, agent_name="bellaco")
@@ -181,6 +191,7 @@ async def test_an_unapproved_ssh_host_key_stops_before_any_password_is_sent(data
     port, _ = ssh_server
     await _credential(databases, "right", GOOD)
     await _agent(databases)
+    await _require_host_key_approval(databases)
 
     with pytest.raises(AgentToolError, match="not approved"):
         await _call(databases, port)
@@ -193,6 +204,7 @@ async def test_relaxing_the_host_key_safeguard_trusts_an_unseen_key_and_says_so(
     port, _ = ssh_server
     await _credential(databases, "right", GOOD)
     await _agent(databases)
+    await _require_host_key_approval(databases)
     await _set_flags(databases, cred_trust_new_host_keys=True)
 
     result = await _call(databases, port)

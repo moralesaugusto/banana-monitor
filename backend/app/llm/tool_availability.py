@@ -13,11 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas.ai_mode import ToolAvailability
 from app.domain.bootstrap import ensure_default_discovery_settings
 from app.domain.models import AiCustomTool
-from app.llm.agent_tools import ALL_TOOL_NAMES, WEB_TOOL_NAMES
+from app.llm.agent_tools import ALL_TOOL_NAMES, PROGRAM_FOR_TOOL, WEB_TOOL_NAMES
 from app.llm.custom_tools import list_mcp_tool_names
 from app.llm.tool_base import AgentToolError
 
-BUILTIN_BINARIES = {"run_nmap": "nmap", "run_nc": "nc", "discover_hosts": "nmap"}
 MCP_CHECK_TIMEOUT_SECONDS = 5.0
 MCP_CACHE_SECONDS = 30.0
 
@@ -45,11 +44,14 @@ def _binary(name: str, kind: str, executable: str) -> ToolAvailability:
 
 
 def _builtin(name: str, internet_blocked: bool) -> ToolAvailability:
-    if name in BUILTIN_BINARIES:
-        return _binary(name, "builtin", BUILTIN_BINARIES[name])
+    if name in PROGRAM_FOR_TOOL:
+        return _binary(name, "builtin", PROGRAM_FOR_TOOL[name])
     if name in WEB_TOOL_NAMES and internet_blocked:
         detail = "Internet kill switch is on (System page)"
         return ToolAvailability(name=name, kind="builtin", status="blocked", detail=detail)
+    if name == "scan_host":
+        detail = "Built in, using nmap" if shutil.which("nmap") else "Built in, without nmap"
+        return ToolAvailability(name=name, kind="builtin", status="ok", detail=detail)
     return ToolAvailability(name=name, kind="builtin", status="ok", detail="Built in")
 
 

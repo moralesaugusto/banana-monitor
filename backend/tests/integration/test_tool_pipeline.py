@@ -18,6 +18,14 @@ async def _agent(client: AsyncClient, name: str = "discoverer") -> dict:
     return next(a for a in (await client.get("/api/ai-mode/agents")).json() if a["name"] == name)
 
 
+async def _nmap_agent(client: AsyncClient) -> dict:
+    """The discoverer with run_nmap added: it uses scan_host by default, so nmap is not among its tools."""
+    agent = await _agent(client)
+    body = {k: v for k, v in agent.items() if k != "id"}
+    body["enabled_tools"] = [*agent["enabled_tools"], "run_nmap"]
+    return (await client.put(f"/api/ai-mode/agents/{agent['id']}", json=body)).json()
+
+
 async def _try(client: AsyncClient, tool: str, arguments: dict, agent: dict | None = None) -> dict:
     body = {"arguments": arguments, "agent_id": agent["id"] if agent else None}
     response = await client.post(f"/api/ai-mode/tools/{tool}/try", json=body)
@@ -32,9 +40,8 @@ def _statuses(trace: dict) -> dict[str, str]:
 
 
 async def test_an_allowed_nmap_call_shows_the_exact_command_and_runs_nothing(client: AsyncClient) -> None:
-    trace = await _try(
-        client, "run_nmap", {"target": "127.0.0.1", "flags": "-Pn -sT", "ports": "80"}, await _agent(client)
-    )
+    arguments = {"target": "127.0.0.1", "flags": "-Pn -sT", "ports": "80"}
+    trace = await _try(client, "run_nmap", arguments, await _nmap_agent(client))
 
     assert trace["would_run"] is True
     assert trace["command"].startswith("nmap -Pn -sT") and trace["command"].endswith("-p 80 127.0.0.1")
@@ -46,7 +53,7 @@ async def test_a_refused_flag_stops_at_the_tools_own_checks_and_later_steps_are_
     client: AsyncClient,
 ) -> None:
     trace = await _try(
-        client, "run_nmap", {"target": "127.0.0.1", "flags": ["--script=vuln"]}, await _agent(client)
+        client, "run_nmap", {"target": "127.0.0.1", "flags": ["--script=vuln"]}, await _nmap_agent(client)
     )
 
     assert trace["would_run"] is False

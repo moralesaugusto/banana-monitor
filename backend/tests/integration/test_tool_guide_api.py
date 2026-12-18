@@ -26,7 +26,8 @@ async def test_tools_say_where_they_run_and_which_agents_hold_them(client: Async
     assert any("single IP address" in s for s in nc["safeguards"])
     assert tools["virustotal_lookup"]["runs_on"] == "internet"
     assert tools["apply_updates"]["runs_on"] == "target_host"
-    assert "discoverer" in {a["name"] for a in tools["run_nmap"]["agents"]}
+    assert "discoverer" in {a["name"] for a in tools["scan_host"]["agents"]}
+    assert tools["scan_host"]["runs_on"] == "lan"
 
 
 async def test_usage_separates_what_worked_from_what_was_stopped(client: AsyncClient) -> None:

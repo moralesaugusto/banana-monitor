@@ -269,6 +269,21 @@ describe('SetupPage', () => {
     await waitFor(() => expect(calls).toEqual(['settings {"ssh_hostkey_approval":false}', 'approve 2', 'scan']))
   })
 
+  it.each([
+    [false, true],
+    [true, false],
+  ])('suggests installing nmap only when it is missing (installed: %s)', async (installed, shown) => {
+    server.use(
+      http.get('/api/networks', () => HttpResponse.json([{ id: 1, name: 'Home', cidr: '10.0.0.0/24' }])),
+      http.get('/api/networks/1/scan-status', () => HttpResponse.json({ status: 'idle', scanned_hosts: 0, total_hosts: 0 })),
+      http.get('/api/system/scan-status', () => HttpResponse.json({ scanning: false, total_hosts: 0, scanned_hosts: 0 })),
+      http.get('/api/system/discovery-settings', () => HttpResponse.json({ nmap_installed: installed })),
+    )
+    renderStep('scan')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Scan now' })).toBeEnabled())
+    expect(screen.queryByText(/install nmap for better detection/) !== null).toBe(shown)
+  })
+
   it('skips the alerts step from inside it', async () => {
     renderStep('alerts')
     await userEvent.click(await screen.findByRole('button', { name: 'Skip this step' }))

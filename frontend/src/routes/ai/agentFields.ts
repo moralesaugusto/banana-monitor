@@ -174,7 +174,7 @@ export const TOOL_GROUPS: { id: ToolGroup; label: string; members: string[] }[] 
   {
     id: 'discovery',
     label: 'Network discovery',
-    members: ['run_nmap', 'run_nc', 'record_service', 'report_open_ports', 'discover_hosts'],
+    members: ['scan_host', 'record_service', 'discover_hosts', 'run_nmap', 'run_nc', 'report_open_ports'],
   },
   {
     id: 'inspection',

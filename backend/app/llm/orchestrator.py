@@ -40,7 +40,7 @@ from app.domain.models import (
 )
 from app.llm import host_facts
 from app.llm.agent import DEFAULT_SYSTEM_PROMPT, Recorder, _active, _clip
-from app.llm.agent_tools import dispatch, effective_memory_limits, schemas_for
+from app.llm.agent_tools import dispatch, effective_memory_limits, schemas_for, tools_missing_a_program
 from app.llm.agent_tools import save_report as _save_report_tool
 from app.llm.bus import APPROVAL_PREFIX, BusError, Envelope, MessageBus, get_message_bus, topic_matches
 from app.llm.client import LLMRequestError, call_chat_completions
@@ -512,7 +512,8 @@ async def _announce_ports(
     ctx: RunContext, cfg: AgentCfg, env: Envelope, arguments: dict[str, Any], result: dict[str, Any]
 ) -> None:
     """Finding open ports on a host is handed off automatically, same as _announce_service, so the
-    agent that identifies what is running on them (reviewer, by default) does not depend on the
+    agent that identifies what is running on them (a custom agent; the built-in discoverer identifies them
+    itself with scan_host) does not depend on the
     model remembering to publish_message itself."""
     payload = {"ip": arguments.get("ip"), "ports": arguments.get("ports")}
     if result.get("dry_run"):
@@ -903,6 +904,9 @@ async def run_agent(databases: Databases, run_id: int) -> None:
                 is not None
             )
 
+        unavailable = tools_missing_a_program()
+        if not virustotal_ready:
+            unavailable.add("virustotal_lookup")
         agents = {
             a["name"]: AgentCfg(
                 name=a["name"],
@@ -912,7 +916,7 @@ async def run_agent(databases: Databases, run_id: int) -> None:
                 model=a["model"],
                 temperature=a["temperature"],
                 max_iterations=a["max_iterations"],
-                enabled_tools=[t for t in a["enabled_tools"] if virustotal_ready or t != "virustotal_lookup"],
+                enabled_tools=[t for t in a["enabled_tools"] if t not in unavailable],
                 mcp_url_override=a.get("mcp_url_override"),
                 mcp_timeout_seconds=float(a.get("mcp_timeout_seconds") or 0),
                 subscribes=a["subscribes"],

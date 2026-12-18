@@ -45,9 +45,9 @@ const TIMING_CONCEPTS = [
 
 const BUS_CONCEPTS = [
   { title: 'Agent', body: 'One model with its own prompt, tools, settings and loop limit. An agent has no idea how many other agents exist; it only reads messages and publishes messages.' },
-  { title: 'Topic', body: 'A name for a kind of message, written as dot-separated words: task.discoverer, discovery.service.found, result.reviewer. A topic is not a mailbox and has no owner.' },
+  { title: 'Topic', body: 'A name for a kind of message, written as dot-separated words: task.discoverer, discovery.service.found, result.discoverer. A topic is not a mailbox and has no owner.' },
   { title: 'Publish', body: 'An agent hands the bus a message and a topic. It never says who should receive it. That is what decouples agents: you can add a listener without touching the sender.' },
-  { title: 'Subscribe', body: 'An agent declares topic patterns it wants. The bus delivers a copy of every matching message to it. The pattern * matches one word; # matches the rest (result.# matches result.reviewer and result.a.b).' },
+  { title: 'Subscribe', body: 'An agent declares topic patterns it wants. The bus delivers a copy of every matching message to it. The pattern * matches one word; # matches the rest (result.# matches result.discoverer and result.a.b).' },
   { title: 'Envelope', body: 'Every message carries: an id, topic, publisher, the payload, a conversation (correlation) id shared by every message that grew out of one task, a hop count, and an optional reply_to topic.' },
   { title: 'Log first, then deliver', body: 'The bus writes each message to the database before handing it to anyone, so the Messages page can show exactly what happened even after a restart. Each recipient has a delivery state: delivered, then acked once it finished handling it.' },
   { title: 'Human in the loop', body: 'An agent can be set so its messages or tool calls wait for you. The message is stored as held and nobody receives it until you approve it, edit it, or reject it with a reason that the agent sees.' },
@@ -74,7 +74,7 @@ const GLOSSARY: [string, string][] = [
 
 function MatchTester() {
   const [pattern, setPattern] = useState('result.#')
-  const [topic, setTopic] = useState('result.reviewer')
+  const [topic, setTopic] = useState('result.discoverer')
   const matches = topicMatches(pattern, topic)
   const input = 'rounded-control border border-line bg-surface px-2 py-1 font-mono text-sm'
   return (
@@ -154,13 +154,13 @@ export function AiLearnPage() {
       </p>
       <ol className="mt-3 max-w-3xl list-decimal pl-5 text-sm text-fg-muted">
         <li>You start a run. If you did not give explicit targets, they come from devices on a configured network, skipping any marked <Link className="text-accent-strong hover:underline" to="/devices">Inactive</Link> (down for more than a few days). The app publishes a <span className="font-mono">task.discoverer</span> message with the targets.</li>
-        <li>The <span className="font-mono">discoverer</span> is subscribed to that topic, so it receives the message and runs its loop with nmap, nc and record_service.</li>
-        <li>Each service it records is announced on <span className="font-mono">discovery.service.found</span> automatically.</li>
-        <li>The <span className="font-mono">reviewer</span> subscribes to that topic, so it receives every announcement and double-checks it, then publishes <span className="font-mono">result.reviewer</span>.</li>
-        <li>When every message is acknowledged and nothing is waiting for you, the run ends.</li>
+        <li>The <span className="font-mono">discoverer</span> is subscribed to that topic, so it receives the message and runs its loop: <span className="font-mono">scan_host</span> on each target (nmap when it is installed, Banana's own probes otherwise), then <span className="font-mono">record_service</span> for each service it identified. Each recorded service is announced on <span className="font-mono">discovery.service.found</span> automatically.</li>
+        <li>If a service looks suspicious, the discoverer publishes <span className="font-mono">task.sinverguenza</span>, and the Security investigator, subscribed to that topic, looks at that host and port.</li>
+        <li>The discoverer's final answer is published on <span className="font-mono">result.discoverer</span>. The Health inspector and the Security investigator subscribe to it, so they start their own checks of every host.</li>
+        <li>When every message is acknowledged and nothing is waiting for you, the run ends and Banana writes the report.</li>
       </ol>
       <p className="mt-3 max-w-3xl text-sm text-fg-muted">
-        Every subscribed agent's loop is already running, idle, waiting on its own queue - steps 2 and 4 above can
+        Every subscribed agent's loop is already running, idle, waiting on its own queue - steps 3 and 4 above can
         happen for two different agents at the very same moment. Nothing here is a chain of calls that waits its
         turn; it is several independent loops that happen to react to each other's output. See the timing section
         below for exactly what is, and is not, limited.

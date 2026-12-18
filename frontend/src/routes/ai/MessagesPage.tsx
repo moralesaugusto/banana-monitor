@@ -97,7 +97,7 @@ function SendAsHuman({ runId, correlationId }: { runId: number; correlationId?: 
       <div className="text-sm font-medium">Send a message as the human</div>
       <p className="mt-1 text-xs text-fg-muted">
         You are a participant like any agent: publish to a topic and every agent subscribed to it receives it.
-        Try <span className="font-mono">task.discoverer</span> or <span className="font-mono">human.reviewer</span>.
+        Try <span className="font-mono">task.discoverer</span> or <span className="font-mono">human.bellaco</span>.
       </p>
       <form
         className="mt-2 flex flex-wrap items-end gap-2"

@@ -278,6 +278,7 @@ function ScanButton({ label }: { label: string }) {
 function ScanStep() {
   const { data: networks } = useNetworks()
   const { data: devices } = useDevices()
+  const { data: discovery } = useDiscoverySettings()
   const found = devices?.filter((d) => d.network_id !== null).length ?? 0
   return (
     <StepCard
@@ -296,6 +297,13 @@ function ScanStep() {
         Banana trusts the SSH key of each host the first time it sees it, so it can log in right away. To approve every new
         key yourself instead, turn on SSH host key approval in Settings &gt; General.
       </p>
+      {discovery?.nmap_installed === false && (
+        <p className="rounded-control border border-line bg-canvas p-3 text-sm">
+          Tip: install nmap for better detection. Banana finds devices and open ports without it, but nmap names
+          more of the services it finds. Install it with <span className="font-mono">sudo apt install nmap</span>,
+          then scan again.
+        </p>
+      )}
     </StepCard>
   )
 }

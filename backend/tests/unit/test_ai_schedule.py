@@ -5,10 +5,10 @@ import json
 import pytest
 from sqlalchemy import select
 
+from app.credentials.models import CredentialsBase
 from app.db.session import get_databases
 from app.discovery.reachability import INACTIVE_AFTER
 from app.domain.bootstrap import (
-    ensure_default_agents,
     ensure_default_ai_mode_settings,
     ensure_default_discovery_settings,
 )
@@ -17,6 +17,7 @@ from app.domain.models import AiRun, Base, Device, Network, Report, Site, utcnow
 from app.llm import schedule
 from app.llm.agent import create_run
 from app.llm.orchestrator import MAX_REPLY_TOKENS, REPLY_TOO_LONG, get_context, run_agent
+from tests.fixtures.agent_team import seed_team_with_port_reviewer
 
 
 @pytest.fixture
@@ -25,6 +26,8 @@ async def databases():
     await dbs.apply_pragmas()  # WAL, as in the app: these tests cancel agents in the middle of a write
     async with dbs.app_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    async with dbs.credentials_engine.begin() as conn:  # the inspectors may look in the credential pool
+        await conn.run_sync(CredentialsBase.metadata.create_all)
     async with dbs.app_session_factory() as session:
         site = Site(name="s")
         session.add(site)
@@ -38,7 +41,7 @@ async def databases():
                     device_type=DeviceType.OTHER,
                 )
             )
-        await ensure_default_agents(session)
+        await seed_team_with_port_reviewer(session)
         await session.commit()
     yield dbs
     await dbs.dispose()

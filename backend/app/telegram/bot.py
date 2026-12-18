@@ -60,7 +60,7 @@ async def send_report(connection: Connection, chat_id: int, report: Report) -> N
 async def send_report_to_chats(databases: Databases, report_id: int) -> None:
     """Pushes a saved report to every allowed chat - called whenever any AI Mode agent's save_report
     succeeds, whether from an explicit /report ai, a scheduled run, or an automatic escalation chain
-    (e.g. reviewer -> bellaco/sinverguenza -> reporter). Gated by notify_ai_reports: off, the report is
+    (e.g. discoverer -> sinverguenza -> reporter). Gated by notify_ai_reports: off, the report is
     still saved and visible on the Reports page, just not pushed here."""
     connection = await load_connection(databases)
     if connection is None or not connection.notify_ai_reports:

@@ -321,7 +321,7 @@ async def test_an_agent_that_hits_an_unexpected_error_keeps_handling_messages(
 
     async def fake(**kwargs: object) -> dict:
         system = kwargs["messages"][0]["content"]  # type: ignore[index]
-        if "agent 'reviewer'" in system:
+        if "agent 'reporter'" in system:
             user = kwargs["messages"][1]["content"]  # type: ignore[index]
             handled.append(user)
             if "boom" in user:
@@ -333,13 +333,13 @@ async def test_an_agent_that_hits_an_unexpected_error_keeps_handling_messages(
     task = asyncio.create_task(run_agent(databases, run_id))
     for _ in range(100):
         ctx = get_context(run_id)
-        if ctx and "reviewer" in ctx.workers:
+        if ctx and "reporter" in ctx.workers:
             break
         await asyncio.sleep(0.02)
     bus = get_message_bus()
     # Both are queued before the first is handled; the second is handled only if the worker survives.
-    await bus.publish(run_id, "human.reviewer", "human", {"text": "boom"})
-    await bus.publish(run_id, "human.reviewer", "human", {"text": "after"})
+    await bus.publish(run_id, "human.reporter", "human", {"text": "boom"})
+    await bus.publish(run_id, "human.reporter", "human", {"text": "after"})
     await asyncio.wait_for(task, 10)
 
     assert any("after" in m for m in handled)  # the next message was handled
@@ -381,7 +381,7 @@ async def test_ollama_concurrency_cap_bounds_in_flight_model_calls(
     monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
     run_id = await create_run(databases, ["10.0.0.1"], False)
     task = asyncio.create_task(run_agent(databases, run_id))
-    targets = ["reviewer", "bellaco", "sinverguenza"]
+    targets = ["reporter", "bellaco", "sinverguenza"]
     for _ in range(200):
         ctx = get_context(run_id)
         if ctx and all(name in ctx.workers for name in targets):
@@ -431,7 +431,7 @@ async def test_ollama_and_openrouter_concurrency_gates_are_independent(
     monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
     run_id = await create_run(databases, ["10.0.0.1"], False)
     task = asyncio.create_task(run_agent(databases, run_id))
-    targets = ["reviewer", "bellaco", "sinverguenza"]
+    targets = ["reporter", "bellaco", "sinverguenza"]
     for _ in range(200):
         ctx = get_context(run_id)
         if ctx and all(name in ctx.workers for name in targets):

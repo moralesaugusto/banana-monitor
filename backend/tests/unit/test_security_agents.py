@@ -4,21 +4,30 @@ import pytest
 from sqlalchemy import select, update
 
 from app.db.session import get_databases
+from app.domain import bootstrap
 from app.domain.bootstrap import (
+    BELLACO_PROMPT,
     LEGACY_REPORTER_PROMPT,
     LEGACY_REPORTER_PROMPT_WITH_MAESTRO,
-    LEGACY_REVIEWER_PROMPT,
-    LEGACY_REVIEWER_PROMPT_PRE_NMAP,
     LEGACY_SINVERGUENZA_PROMPT,
     REPORTER_PROMPT,
     REPORTER_PROMPT_PRE_REVIEWER,
-    REVIEWER_PROMPT,
     SINVERGUENZA_PROMPT,
     ensure_default_agents,
     ensure_default_ai_mode_settings,
 )
 from app.domain.enums import DeviceType
-from app.domain.models import AiAgent, AiMessage, AiRunStep, Device, Network, Report, Site
+from app.domain.models import (
+    DISCOVERER_TOOLS,
+    AiAgent,
+    AiMessage,
+    AiRunStep,
+    Device,
+    Event,
+    Network,
+    Report,
+    Site,
+)
 from app.domain.models import Base as AppBase
 from app.llm.agent import create_run
 from app.llm.orchestrator import run_agent
@@ -45,7 +54,7 @@ async def test_fresh_install_seeds_all_five_with_the_right_powers(databases):
         await ensure_default_agents(session)
     agents = await _agents(databases)
 
-    assert set(agents) == {"discoverer", "reviewer", "reporter", "tajonaso", *NEW}
+    assert set(agents) == {"discoverer", "reporter", "tajonaso", *NEW}
     assert agents["bellaco"].allow_changes is True and "apply_updates" in agents["bellaco"].enabled_tools
     for name in ("sinverguenza", "reporter", "discoverer"):
         assert agents[name].allow_changes is False and "apply_updates" not in agents[name].enabled_tools
@@ -57,21 +66,115 @@ async def test_fresh_install_seeds_all_five_with_the_right_powers(databases):
         for a in agents.values()
         if a.name != "sinverguenza"
     )
-    assert ["result.reviewer", "result.discoverer", *(f"result.{n}" for n in NEW)] == [
+    assert ["result.discoverer", *(f"result.{n}" for n in NEW)] == [
         t for t in agents["reporter"].subscribes if t.startswith("result.")
     ]
     assert agents["reporter"].system_prompt == REPORTER_PROMPT
-    assert "task.sinverguenza" in agents["reviewer"].publishes
-    assert "publish_message" in agents["reviewer"].enabled_tools
-    assert agents["reviewer"].system_prompt == REVIEWER_PROMPT
     assert agents["sinverguenza"].system_prompt == SINVERGUENZA_PROMPT
-    assert set(agents["reviewer"].enabled_tools) >= {"run_nmap", "record_service"}
-    assert agents["reviewer"].subscribes == ["discovery.ports.found", "human.reviewer"]
-    assert agents["reviewer"].max_iterations == 20
-    assert "record_service" not in agents["discoverer"].enabled_tools
-    assert "report_open_ports" in agents["discoverer"].enabled_tools
+    # The discoverer finds and identifies services itself and escalates to sinverguenza.
+    assert agents["discoverer"].enabled_tools == DISCOVERER_TOOLS
+    assert agents["discoverer"].publishes == ["result.#", "task.sinverguenza"]
+    assert agents["discoverer"].system_prompt == ""  # DEFAULT_SYSTEM_PROMPT applies
     for name in NEW:
-        assert {"result.reviewer", "result.discoverer"} <= set(agents[name].subscribes)
+        assert agents[name].subscribes == [f"task.{name}", f"human.{name}", "result.discoverer"]
+    # The inspectors may log in with the pool (wizard logins included); the rest stay host-bound only.
+    assert {n: a.credential_scope for n, a in agents.items()} == {
+        "discoverer": "bound",
+        "reporter": "bound",
+        "tajonaso": "bound",
+        "bellaco": "pool",
+        "sinverguenza": "pool",
+    }
+
+
+async def _pre_merge_install(databases, discoverer_prompt: str = "") -> None:
+    """A fresh install rewound to look like one from before the merge: a reviewer, the old discoverer
+    tools and every reviewer subscription, with the merge flag cleared."""
+    async with databases.app_session_factory() as session:
+        await ensure_default_agents(session)
+        session.add(
+            AiAgent(
+                name="reviewer",
+                enabled_tools=["run_nmap", "run_nc", "record_service", "publish_message"],
+                subscribes=["discovery.ports.found", "human.reviewer"],
+                publishes=["result.#", "task.sinverguenza"],
+            )
+        )
+        await session.execute(
+            update(AiAgent)
+            .where(AiAgent.name == "discoverer")
+            .values(
+                system_prompt=discoverer_prompt,
+                enabled_tools=["run_nmap", "run_nc", "report_open_ports", "discover_hosts", "remember"],
+                publishes=["result.#"],
+            )
+        )
+        for name in (*NEW, "reporter"):
+            agent = await session.scalar(select(AiAgent).where(AiAgent.name == name))
+            agent.subscribes = [*agent.subscribes, "result.reviewer"]
+        await session.execute(
+            update(AiAgent).where(AiAgent.name == "bellaco").values(system_prompt="old stock bellaco prompt")
+        )
+        await session.execute(
+            update(AiAgent).where(AiAgent.name == "sinverguenza").values(system_prompt="my own prompt")
+        )
+        (await ensure_default_ai_mode_settings(session)).reviewer_merged_into_discoverer = False
+        await session.commit()
+
+
+async def test_the_reviewer_is_merged_into_the_discoverer_once(databases, monkeypatch):
+    import hashlib
+
+    old = hashlib.sha256(b"old stock bellaco prompt").hexdigest()[:16]
+    monkeypatch.setitem(bootstrap.PRE_MERGE_PROMPT_HASHES, "bellaco", old)
+    await _pre_merge_install(databases)
+
+    async with databases.app_session_factory() as session:
+        await ensure_default_agents(session)
+        events = list(await session.scalars(select(Event)))
+    agents = await _agents(databases)
+
+    assert "reviewer" not in agents
+    # The old discovery tools are replaced; a tool the administrator added (remember) is kept.
+    assert agents["discoverer"].enabled_tools == [*DISCOVERER_TOOLS, "remember"]
+    assert agents["discoverer"].publishes == ["result.#", "task.sinverguenza"]
+    assert not any("result.reviewer" in a.subscribes for a in agents.values())
+    assert agents["bellaco"].system_prompt == BELLACO_PROMPT  # an unedited stock prompt is upgraded
+    assert agents["sinverguenza"].system_prompt == "my own prompt"  # an edited one is kept
+    assert events == []
+
+    # A second call is a no-op: the flag is already True.
+    async with databases.app_session_factory() as session:
+        await session.execute(
+            update(AiAgent).where(AiAgent.name == "discoverer").values(publishes=["result.#"])
+        )
+        await session.commit()
+        await ensure_default_agents(session)
+    assert (await _agents(databases))["discoverer"].publishes == ["result.#"]
+
+
+async def test_an_edited_discoverer_prompt_is_kept_and_flagged_during_the_merge(databases):
+    await _pre_merge_install(databases, discoverer_prompt="scan with run_nmap, then report_open_ports")
+
+    async with databases.app_session_factory() as session:
+        await ensure_default_agents(session)
+        events = list(await session.scalars(select(Event)))
+    discoverer = (await _agents(databases))["discoverer"]
+
+    assert discoverer.system_prompt == "scan with run_nmap, then report_open_ports"
+    # Tools are only added, so the edited prompt keeps working.
+    assert discoverer.enabled_tools == [
+        "run_nmap",
+        "run_nc",
+        "report_open_ports",
+        "discover_hosts",
+        "remember",
+        "scan_host",
+        "record_service",
+        "publish_message",
+    ]
+    assert [e.severity for e in events] == ["warning"]
+    assert "merged into the Master Discoverer" in events[0].message
 
 
 async def _legacy_install(databases) -> None:
@@ -158,14 +261,9 @@ async def test_form_tool_is_backfilled_once_and_a_removed_copy_stays_removed(dat
 
 async def _pre_escalation_install(databases) -> None:
     """A fresh install, then rewound to look like one that predates reviewer's escalation to
-    sinverguenza: the old prompts/wiring restored and the flag cleared, so the backfill step runs."""
+    sinverguenza: the old reporter prompt restored and the flag cleared, so the backfill step runs."""
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
-        await session.execute(
-            update(AiAgent)
-            .where(AiAgent.name == "reviewer")
-            .values(publishes=["result.#"], enabled_tools=["run_nc"], system_prompt=LEGACY_REVIEWER_PROMPT)
-        )
         await session.execute(
             update(AiAgent)
             .where(AiAgent.name == "reporter")
@@ -178,39 +276,12 @@ async def _pre_escalation_install(databases) -> None:
         await session.commit()
 
 
-async def test_reviewer_escalation_is_backfilled_once(databases):
+async def test_the_escalation_backfill_upgrades_an_unedited_reporter_prompt(databases):
     await _pre_escalation_install(databases)
 
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
-    agents = await _agents(databases)
-
-    assert "task.sinverguenza" in agents["reviewer"].publishes
-    assert "publish_message" in agents["reviewer"].enabled_tools
-    assert agents["reviewer"].system_prompt == REVIEWER_PROMPT
-    assert "result.reviewer" in agents["reporter"].subscribes
-    assert agents["reporter"].system_prompt == REPORTER_PROMPT
-
-    async with databases.app_session_factory() as session:
-        await session.execute(
-            update(AiAgent).where(AiAgent.name == "reviewer").values(publishes=["result.#"])
-        )
-        await session.commit()
-        await ensure_default_agents(session)  # a second call is a no-op: the flag is already True
-    assert "task.sinverguenza" not in (await _agents(databases))["reviewer"].publishes
-
-
-async def test_an_edited_reviewer_prompt_is_kept_during_backfill(databases):
-    await _pre_escalation_install(databases)
-    async with databases.app_session_factory() as session:
-        await session.execute(
-            update(AiAgent).where(AiAgent.name == "reviewer").values(system_prompt="my review prompt")
-        )
-        await session.commit()
-        await ensure_default_agents(session)
-    agents = await _agents(databases)
-    assert agents["reviewer"].system_prompt == "my review prompt"
-    assert "task.sinverguenza" in agents["reviewer"].publishes  # wiring still backfills independently
+    assert (await _agents(databases))["reporter"].system_prompt == REPORTER_PROMPT
 
 
 async def _pre_maestro_merge_install(databases) -> None:
@@ -309,67 +380,11 @@ async def test_maestro_without_virustotal_does_not_grant_it_to_sinverguenza(data
 
 
 async def _pre_nmap_handoff_install(databases) -> None:
-    """A fresh install, then rewound to look like one that predates reviewer taking over nmap-based
-    service identification: the old stock tools/subscription/prompt/loop-limit restored and the flag
-    cleared, so the backfill step runs."""
+    """A fresh install with the nmap hand-off flag cleared, so that backfill step runs again."""
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
-        await session.execute(
-            update(AiAgent)
-            .where(AiAgent.name == "reviewer")
-            .values(
-                enabled_tools=["run_nc", "publish_message"],
-                subscribes=["discovery.service.found", "human.reviewer"],
-                system_prompt=LEGACY_REVIEWER_PROMPT_PRE_NMAP,
-                max_iterations=6,
-            )
-        )
         (await ensure_default_ai_mode_settings(session)).reviewer_does_nmap_seeded = False
         await session.commit()
-
-
-async def test_reviewer_nmap_handoff_is_backfilled_once(databases):
-    await _pre_nmap_handoff_install(databases)
-
-    async with databases.app_session_factory() as session:
-        await ensure_default_agents(session)
-    agents = await _agents(databases)
-
-    assert set(agents["reviewer"].enabled_tools) == {
-        "run_nc",
-        "publish_message",
-        "run_nmap",
-        "record_service",
-    }
-    assert agents["reviewer"].subscribes == ["discovery.ports.found", "human.reviewer"]
-    assert agents["reviewer"].system_prompt == REVIEWER_PROMPT
-    assert agents["reviewer"].max_iterations == 20
-    assert "report_open_ports" in agents["discoverer"].enabled_tools
-
-    # a second call is a no-op: the flag is already True, so a tool removed afterward stays removed.
-    async with databases.app_session_factory() as session:
-        await session.execute(
-            update(AiAgent).where(AiAgent.name == "reviewer").values(enabled_tools=["run_nc"])
-        )
-        await session.commit()
-        await ensure_default_agents(session)
-    assert (await _agents(databases))["reviewer"].enabled_tools == ["run_nc"]
-
-
-async def test_an_edited_reviewer_prompt_is_kept_during_nmap_handoff(databases):
-    await _pre_nmap_handoff_install(databases)
-    async with databases.app_session_factory() as session:
-        await session.execute(
-            update(AiAgent).where(AiAgent.name == "reviewer").values(system_prompt="my review prompt")
-        )
-        await session.commit()
-        await ensure_default_agents(session)
-    agents = await _agents(databases)
-    assert agents["reviewer"].system_prompt == "my review prompt"
-    # every other field backfills independently of the prompt edit, same as the escalation backfill.
-    assert set(agents["reviewer"].enabled_tools) >= {"run_nmap", "record_service"}
-    assert agents["reviewer"].subscribes == ["discovery.ports.found", "human.reviewer"]
-    assert agents["reviewer"].max_iterations == 20
 
 
 async def test_discoverer_gets_report_open_ports_only_if_still_on_the_old_stock_tool_list(databases):
@@ -399,22 +414,6 @@ async def test_discoverer_gets_report_open_ports_only_if_still_on_the_old_stock_
         await session.commit()
         await ensure_default_agents(session)
     assert (await _agents(databases))["discoverer"].enabled_tools == ["record_service"]
-
-
-async def test_an_edited_reviewer_subscription_is_kept_during_nmap_handoff(databases):
-    await _pre_nmap_handoff_install(databases)
-    async with databases.app_session_factory() as session:
-        await session.execute(
-            update(AiAgent)
-            .where(AiAgent.name == "reviewer")
-            .values(subscribes=["discovery.service.found", "task.reviewer", "human.reviewer"])
-        )
-        await session.commit()
-        await ensure_default_agents(session)
-    agents = await _agents(databases)
-    assert agents["reviewer"].subscribes == ["discovery.service.found", "task.reviewer", "human.reviewer"]
-    # tool grants are purely additive and are not gated on the subscription edit.
-    assert set(agents["reviewer"].enabled_tools) >= {"run_nmap", "record_service"}
 
 
 async def test_an_edited_sinverguenza_prompt_is_kept_during_the_maestro_merge(databases):
@@ -447,7 +446,7 @@ async def test_an_edited_reporter_prompt_is_kept_during_the_maestro_merge(databa
 
 async def test_cross_agent_subscriptions_are_backfilled_once(databases):
     """An install from before bellaco/sinverguenza/reporter were wired to react to a plain
-    discoverer/reviewer result gets those subscriptions added once, additively."""
+    discoverer result gets those subscriptions added once, additively."""
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
         for name in NEW:
@@ -459,14 +458,7 @@ async def test_cross_agent_subscriptions_are_backfilled_once(databases):
         await session.execute(
             update(AiAgent)
             .where(AiAgent.name == "reporter")
-            .values(
-                subscribes=[
-                    "task.reporter",
-                    "human.reporter",
-                    "result.reviewer",
-                    *(f"result.{n}" for n in NEW),
-                ]
-            )
+            .values(subscribes=["task.reporter", "human.reporter", *(f"result.{n}" for n in NEW)])
         )
         (await ensure_default_ai_mode_settings(session)).cross_agent_subscriptions_seeded = False
         await session.commit()
@@ -475,7 +467,7 @@ async def test_cross_agent_subscriptions_are_backfilled_once(databases):
         await ensure_default_agents(session)
     agents = await _agents(databases)
     for name in NEW:
-        assert {"result.reviewer", "result.discoverer"} <= set(agents[name].subscribes)
+        assert "result.discoverer" in agents[name].subscribes
     assert "result.discoverer" in agents["reporter"].subscribes
 
     # a second call is a no-op: the flag is already True, so a subscription removed afterward stays removed.
@@ -490,13 +482,11 @@ async def test_cross_agent_subscriptions_are_backfilled_once(databases):
     assert (await _agents(databases))["bellaco"].subscribes == ["task.bellaco", "human.bellaco"]
 
 
-async def test_reviewer_escalates_a_bad_finding_to_sinverguenza(databases, monkeypatch):
-    """Regression test for the reported bug: starting a run only ever ran discoverer/reviewer, and
-    bellaco/sinverguenza/maestro/reporter stayed waiting forever because nothing was ever wired to
-    reach them. Reviewer must now hand a non-"confirmed" finding to sinverguenza itself."""
+async def test_discoverer_escalates_a_suspicious_service_to_sinverguenza(databases, monkeypatch):
+    """The discoverer hands a suspicious service to sinverguenza itself, through the bus."""
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
-        keep = ("reviewer", "sinverguenza")
+        keep = ("discoverer", "sinverguenza")
         await session.execute(update(AiAgent).where(AiAgent.name.not_in(keep)).values(enabled=False))
         await session.commit()
     prompts: list[str] = []
@@ -505,7 +495,7 @@ async def test_reviewer_escalates_a_bad_finding_to_sinverguenza(databases, monke
         system = kwargs["messages"][0]["content"]
         user = kwargs["messages"][1]["content"]
         prompts.append(user)
-        if "reviewer" in system:
+        if "scan_host" in system:  # only the discoverer's prompt names it
             return {
                 "choices": [
                     {
@@ -538,7 +528,7 @@ async def test_reviewer_escalates_a_bad_finding_to_sinverguenza(databases, monke
         databases,
         [],
         dry_run=False,
-        entry_agent="reviewer",
+        entry_agent="discoverer",
         message="service found: 10.0.0.12:443 claims https",
     )
     await run_agent(databases, run_id)
@@ -627,7 +617,7 @@ async def test_a_run_ends_with_one_report_per_network_not_one_per_result(databas
 async def test_a_result_message_does_not_make_the_reporter_write_a_report(databases, monkeypatch):
     async with databases.app_session_factory() as session:
         await ensure_default_agents(session)
-        keep = ("reviewer", "reporter")
+        keep = ("discoverer", "reporter")
         await session.execute(update(AiAgent).where(AiAgent.name.not_in(keep)).values(enabled=False))
         await session.commit()
 
@@ -636,7 +626,7 @@ async def test_a_result_message_does_not_make_the_reporter_write_a_report(databa
 
     monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
     run_id = await create_run(
-        databases, [], dry_run=False, entry_agent="reviewer", message="service found: 10.0.0.12:443"
+        databases, [], dry_run=False, entry_agent="discoverer", message="service found: 10.0.0.12:443"
     )
     await run_agent(databases, run_id)
 

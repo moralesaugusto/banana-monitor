@@ -53,7 +53,7 @@ async def test_default_openrouter_needs_a_credential(client: AsyncClient) -> Non
 
 
 async def test_an_agent_on_another_provider_needs_its_own_model(client: AsyncClient) -> None:
-    agent = await _agent(client, "reviewer")
+    agent = await _agent(client, "reporter")
     key_id = await _credential(client)
 
     no_model = await client.put(
@@ -111,7 +111,7 @@ async def test_run_sends_the_key_only_to_the_openrouter_agents(
 
 
 async def test_fallback_provider_needs_its_own_model_and_credential(client: AsyncClient) -> None:
-    agent = await _agent(client, "reviewer")
+    agent = await _agent(client, "reporter")
     key_id = await _credential(client)
 
     no_model = await client.put(
@@ -227,7 +227,7 @@ async def test_an_ollama_compatible_server_can_need_a_key_and_only_that_server_g
     await client.post("/api/ai-mode/models", json={"provider": "ollama", "base_url": other})
     assert sent == [(f"{other}/models", None)]
 
-    agent = await _agent(client, "reviewer")
+    agent = await _agent(client, "reporter")
     verified = await client.post("/api/ai-mode/agents/verify", json=_body(agent))
     assert next(c for c in verified.json()["checks"] if c["id"] == "host")["status"] == "ok"
 

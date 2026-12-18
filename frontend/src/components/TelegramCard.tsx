@@ -99,7 +99,7 @@ export function TelegramCard() {
             </label>
             <span className="mt-1 block text-xs text-fg-muted">
               Covers every way a report gets saved - an explicit /report ai, a scheduled run, or an
-              agent escalation chain (e.g. reviewer finds something, the team investigates, reporter
+              agent escalation chain (e.g. the discoverer finds something, the team investigates, reporter
               writes it up). Off: the report is still saved on the Reports page, just not pushed here.
             </span>
           </div>

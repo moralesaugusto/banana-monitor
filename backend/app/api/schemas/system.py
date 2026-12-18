@@ -1,3 +1,4 @@
+import shutil
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +21,8 @@ class DiscoverySettingsRead(BaseModel):
     auto_accept_services: bool
     dns_server: str
     setup_dismissed: bool
+    nmap_installed: bool = Field(default_factory=lambda: shutil.which("nmap") is not None)
+    """Read-only: whether the nmap program is on this machine (the wizard suggests installing it)."""
 
 
 class DiscoverySettingsUpdate(BaseModel):

@@ -34,6 +34,8 @@ def _isolated_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     # Discovery tests must not send mDNS/NetBIOS packets to the addresses they use.
     monkeypatch.setattr("app.discovery.techniques.device_names.mdns_name", _no_answer)
+    # Runs offer run_nmap/run_nc only where nmap/nc are installed; tests must not depend on this machine.
+    monkeypatch.setattr("app.llm.orchestrator.tools_missing_a_program", set)
     monkeypatch.setattr("app.discovery.techniques.device_names.netbios_name", _no_answer)
     monkeypatch.setenv("BANANA_MASTER_KEY_FILE", str(tmp_path / "secrets" / "master.key"))
     monkeypatch.setattr("app.auth.passwords.N", 2**10)  # production cost is 2**15; tests hash on every setup
