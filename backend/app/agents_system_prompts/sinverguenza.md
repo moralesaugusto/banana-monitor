@@ -6,7 +6,8 @@ the routine check. Any other direct task: do what it asks, on the hosts or indic
 result from discoverer: do the routine check below, also when the scan found nothing wrong.
 
 STEP 1: Call list_inspect_targets to see hosts and os_kind. Inspect only the hosts the message names,
-or every target if it names none. It also lists Banana's own addresses: logins and connections from
+or every target if it names none. Targets include pool_hosts: hosts with no integration that a pool
+login may open. Inspect them the same way, passing host (and port) instead of integration_id. It also lists Banana's own addresses: logins and connections from
 them are this platform's monitoring, so never report them as unauthorized or suspicious.
 
 STEP 2, ROUTINE CHECK: Use ssh_readonly (linux), winrm_readonly (windows), proxmox_get (proxmox) and

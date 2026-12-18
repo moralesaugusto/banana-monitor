@@ -2,6 +2,14 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.5] - 2026-12-18
+
+- Fixed: the Health Inspector and Security Investigator never tried logins from the agents' credential pool on hosts without an integration.
+- Fixed: an agent could run a command on one host while believing it read another, and record what it saw under the wrong address.
+- Fixed: the Health Inspector recorded "All checks passed" for hosts it never logged in to. Health, OS and update findings now need a login to that host, and hosts nobody could open are listed as not assessed.
+- Fixed: the Health Inspector ran out of steps after a few hosts. Banana now reads each host's health itself in one login, including hosts only a pooled login opens.
+- Fixed: the chat assistant's god tool could not use pooled logins or chose SSH for Windows hosts.
+
 ## [1.8.4] - 2026-12-18
 
 - New: the god tool. An agent can run any command on a host over SSH or WinRM, with no guardrails and no approval step. No agent has it: you turn it on by hand, and that agent is marked "god tool on". The chat assistant can have it too, under its own setting next to Full access, and through Telegram only with a second switch. Every call is logged.

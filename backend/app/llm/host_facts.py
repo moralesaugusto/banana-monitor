@@ -1,6 +1,7 @@
-"""Facts about a host that code can read exactly: operating system, kernel, pending updates and whether
-root may log in over SSH with a password. Banana records them itself when a run starts and tells the agents,
-because a small model sometimes invents a version or forgets to look."""
+"""Facts about a host that code can read exactly: operating system, kernel, pending updates, health (load,
+memory, disks, failed services, pending reboot) and whether root may log in over SSH with a password. Banana
+records them itself when a run starts and tells the agents, because a small model sometimes invents a version
+or forgets to look, and one login per host leaves the agents' limited steps for the rest."""
 
 import asyncio
 import ipaddress
@@ -13,10 +14,11 @@ from typing import Any
 from sqlalchemy import select
 
 from app.db.session import Databases
-from app.domain.models import Device, HostFinding, Integration
+from app.domain.models import Device, HostFinding, Integration, Service
 from app.integrations.generic_ssh.exec import SshExecError, run_command
+from app.llm import credential_pool
 from app.llm.agent import Recorder
-from app.llm.inspect_tools import _load, own_addresses, proxmox_get
+from app.llm.inspect_tools import _access, _load, _pool_hosts, own_addresses, proxmox_get
 from app.llm.tool_base import AgentToolError
 
 SOURCE = "banana"
@@ -39,7 +41,15 @@ echo '#memory'; grep MemTotal /proc/meminfo
 if command -v apt >/dev/null; then echo '#apt'; apt list --upgradable 2>/dev/null && echo '#apt-ok'
 elif command -v dnf >/dev/null; then echo '#dnf'; dnf -q check-update 2>/dev/null; echo "#dnf-exit $?"; fi
 echo '#sshd'; /usr/sbin/sshd -T 2>/dev/null
+echo '#load'; cat /proc/loadavg
+echo '#memavail'; grep MemAvailable /proc/meminfo
+echo '#disk'; df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null
+echo '#failed'; systemctl list-units --failed --plain --no-legend 2>/dev/null
+echo '#reboot'; ls /var/run/reboot-required 2>/dev/null
 """
+DISK_FULL_PERCENT = 90
+LOW_MEMORY_PERCENT = 10
+HIGH_LOAD_PER_CPU = 2.0
 
 
 def repeats_root_login(kind: str, title: str) -> bool:
@@ -113,6 +123,51 @@ def _root_login(sections: dict[str, list[str]]) -> Fact | None:
     )
 
 
+def _health(sections: dict[str, list[str]]) -> list[Fact]:
+    """One fact per problem, or "Health OK" with the numbers. Nothing when the load could not be read, since
+    then the script did not run as expected and nothing is claimed."""
+    load = sections.get("load", [])
+    if not load:
+        return []
+    cpus = next((int(line) for line in sections.get("cpu", []) if line.isdigit()), 1)
+    load5 = float(load[0].split()[1])
+    total = re.search(r"(\d+) kB", " ".join(sections.get("memory", [])))
+    avail = re.search(r"(\d+) kB", " ".join(sections.get("memavail", [])))
+    free_pct = int(avail[1]) * 100 // int(total[1]) if total and avail else None
+    disks = [
+        (int(words[4].rstrip("%")), words[5])
+        for words in (line.split() for line in sections.get("disk", [])[1:])
+        if len(words) >= 6 and words[4].rstrip("%").isdigit()
+    ]
+    failed = [line.split()[0] for line in sections.get("failed", []) if line.split()]
+    problems = []
+    if load5 > HIGH_LOAD_PER_CPU * cpus:
+        detail = f"5-minute load {load5} on {cpus} CPU threads"
+        problems.append(Fact("performance", "medium", "High load", detail))
+    if free_pct is not None and free_pct < LOW_MEMORY_PERCENT:
+        problems.append(Fact("performance", "medium", "Low memory", f"{free_pct}% of memory available"))
+    for used, mount in disks:
+        if used >= DISK_FULL_PERCENT:
+            severity = "high" if used >= 98 else "medium"
+            title = f"Disk {mount} {used}% full"
+            problems.append(Fact("performance", severity, title, f"{mount} is {used}% used"))
+    if failed:
+        title = f"{len(failed)} failed service(s)"
+        problems.append(Fact("performance", "medium", title, ", ".join(failed[:10])))
+    if sections.get("reboot"):
+        problems.append(Fact("performance", "low", "Reboot pending", "/var/run/reboot-required exists"))
+    if problems:
+        return problems
+    fullest = max(disks, default=None)
+    parts = [
+        f"5-minute load {load5} on {cpus} CPU threads",
+        f"{free_pct}% of memory available" if free_pct is not None else "",
+        f"fullest disk {fullest[1]} at {fullest[0]}%" if fullest else "",
+        "no failed services, no reboot pending",
+    ]
+    return [Fact("performance", "info", "Health OK", ", ".join(p for p in parts if p))]
+
+
 def parse_linux(output: str) -> list[Fact]:
     sections = _sections(output)
     release = dict(line.split("=", 1) for line in sections.get("os", []) if "=" in line)
@@ -129,18 +184,28 @@ def parse_linux(output: str) -> list[Fact]:
             f"{int(memory[1]) // 1024} MB of memory" if memory else "",
         ]
         facts.append(Fact("os", "info", name, ", ".join(p for p in parts if p)))
-    return [*facts, *(f for f in (_updates(sections), _root_login(sections)) if f)]
+    if not facts:
+        return []  # not a Linux shell (a switch, a firewall, Windows OpenSSH): claim nothing
+    return [*facts, *(f for f in (_updates(sections), _root_login(sections)) if f), *_health(sections)]
+
+
+async def _run_linux(config: dict[str, Any], credential: dict[str, Any]) -> list[Fact]:
+    try:
+        _, stdout, _ = await run_command(config, credential, _LINUX_SCRIPT, _COMMAND_TIMEOUT_SECONDS)
+    except SshExecError as exc:
+        raise AgentToolError(str(exc)) from exc
+    return parse_linux(stdout)
 
 
 async def _linux(databases: Databases, integration_id: int) -> list[Fact]:
     integration, credential = await _load(databases, integration_id, "generic_ssh")
-    try:
-        _, stdout, _ = await run_command(
-            integration.config, credential, _LINUX_SCRIPT, _COMMAND_TIMEOUT_SECONDS
-        )
-    except SshExecError as exc:
-        raise AgentToolError(str(exc)) from exc
-    return parse_linux(stdout)
+    return await _run_linux(integration.config, credential)
+
+
+async def _pooled_linux(databases: Databases, ip: str, port: int, agent_name: str) -> list[Fact]:
+    """A host only a pooled login opens, chosen as that agent's own ssh_readonly would choose it."""
+    config, credential, _, _ = await _access(databases, {"host": ip, "port": port}, "generic_ssh", agent_name)
+    return await _run_linux(config, credential)
 
 
 def _reason(error: AgentToolError) -> str:
@@ -186,9 +251,20 @@ async def _save(databases: Databases, run_id: int, ip: str, device_id: int | Non
         await session.commit()
 
 
-async def collect(databases: Databases, recorder: Recorder, run_id: int, targets: list[str]) -> list[str]:
-    """Records the facts of every Linux and Proxmox host in the run that has its own integration, and
-    returns them as lines for the agents. A host that cannot be read is left to them."""
+async def _pool_reader(databases: Databases, readers: list[str]) -> str | None:
+    """The first of the run's inspectors allowed the credential pool, whose logins Banana borrows."""
+    for name in readers:
+        if (await credential_pool.pool_summary(databases, name))["scope"] != "bound":
+            return name
+    return None
+
+
+async def collect(
+    databases: Databases, recorder: Recorder, run_id: int, targets: list[str], readers: list[str]
+) -> list[str]:
+    """Records the facts of every Linux and Proxmox host in the run that has its own integration, and of every
+    host with SSH open that only a pooled login opens when one of `readers` (the run's SSH inspectors) may use
+    the pool. Returns them as lines for the agents. A host that cannot be read is left to them."""
     async with databases.app_session_factory() as session:
         integrations = list(
             await session.scalars(
@@ -200,24 +276,33 @@ async def collect(databases: Databases, recorder: Recorder, run_id: int, targets
             )
         )
         devices = {d.id: d for d in await session.scalars(select(Device))}
+        services = list(await session.scalars(select(Service)))
     gate = asyncio.Semaphore(_CONCURRENCY)
 
-    async def one(integration: Integration) -> list[str]:
+    def integration_ip(integration: Integration) -> str:
         device = devices.get(integration.config.get("device_id", -1))
-        ip = str((device and device.primary_ip) or integration.config.get("host") or "")
+        return str((device and device.primary_ip) or integration.config.get("host") or "")
+
+    async def one(integration: Integration) -> list[str]:
+        ip = integration_ip(integration)
         try:
             ipaddress.ip_address(ip)
         except ValueError:
             return []
         if targets and ip not in targets or integration.config.get("os_family") == "windows":
             return []
+        read = _proxmox if integration.integration_type == "proxmox" else _linux
+        request = {"ip": ip, "integration": integration.name}
+        return await read_host(ip, request, read(databases, integration.id))
+
+    async def read_host(ip: str, request: dict[str, Any], reading: Any) -> list[str]:
+        device_id = next((d.id for d in devices.values() if d.primary_ip == ip), None)
         started = time.monotonic()
         facts: list[Fact] = []
         async with gate:
             try:
-                read = _proxmox if integration.integration_type == "proxmox" else _linux
-                facts = await read(databases, integration.id)
-                await _save(databases, run_id, ip, device.id if device else None, facts)
+                facts = await reading
+                await _save(databases, run_id, ip, device_id, facts)
                 response: dict[str, Any] = {"facts": [f"{f.title}. {f.detail}" for f in facts]}
             except (AgentToolError, ValueError, KeyError) as exc:  # unreachable, or an answer we cannot read
                 response = {"error": f"{type(exc).__name__}: {exc}"}
@@ -225,7 +310,7 @@ async def collect(databases: Databases, recorder: Recorder, run_id: int, targets
             kind="tool",
             name="host_facts",
             agent=SOURCE,
-            request={"ip": ip, "integration": integration.name},
+            request=request,
             response=response,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
@@ -234,4 +319,13 @@ async def collect(databases: Databases, recorder: Recorder, run_id: int, targets
             lines.append(f"- {ip}: logins and connections from {own[0]} are Banana itself, not an intrusion.")
         return lines
 
-    return [line for lines in await asyncio.gather(*(one(i) for i in integrations)) for line in lines]
+    jobs = [one(i) for i in integrations]
+    pool_agent = await _pool_reader(databases, readers)
+    if pool_agent:
+        covered = [{"ip": integration_ip(i)} for i in integrations]
+        for host in _pool_hosts(devices, services, covered):
+            if host["via"] == "ssh" and (not targets or host["host"] in targets):
+                ip, port = host["host"], host["port"]
+                request = {"ip": ip, "login": f"pool of {pool_agent}"}
+                jobs.append(read_host(ip, request, _pooled_linux(databases, ip, port, pool_agent)))
+    return [line for lines in await asyncio.gather(*jobs) for line in lines]

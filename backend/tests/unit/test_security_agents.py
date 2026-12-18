@@ -3,6 +3,7 @@ import json
 import pytest
 from sqlalchemy import select, update
 
+from app.credentials.models import CredentialsBase
 from app.db.session import get_databases
 from app.domain import bootstrap
 from app.domain.bootstrap import (
@@ -21,6 +22,7 @@ from app.domain.models import (
     DISCOVERER_TOOLS,
     AiAgent,
     AiMessage,
+    AiRun,
     AiRunStep,
     Device,
     Event,
@@ -40,6 +42,8 @@ async def databases():
     dbs = get_databases()
     async with dbs.app_engine.begin() as conn:
         await conn.run_sync(AppBase.metadata.create_all)
+    async with dbs.credentials_engine.begin() as conn:
+        await conn.run_sync(CredentialsBase.metadata.create_all)
     yield dbs
     await dbs.dispose()
 
@@ -593,6 +597,12 @@ async def test_a_run_ends_with_one_report_per_network_not_one_per_result(databas
         system, history = kwargs["messages"][0]["content"], kwargs["messages"]
         if "agent 'bellaco'" in system:
             if len(history) <= 2:
+                async with databases.app_session_factory() as session:  # it read the host from inside
+                    run = await session.scalar(select(AiRun).order_by(AiRun.id.desc()))
+                    login = AiRunStep(run_id=run.id, idx=999, kind="tool", name="ssh_readonly")
+                    login.request, login.response = {"host": "10.0.0.5"}, {"stdout": "Debian"}
+                    session.add(login)
+                    await session.commit()
                 return _tool_call(
                     "record_finding", ip="10.0.0.5", kind="os", title="Debian 12.5", detail="kernel 6.1"
                 )

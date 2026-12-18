@@ -1,5 +1,6 @@
 import pytest
 
+from app.credentials.models import CredentialsBase
 from app.db.session import get_databases
 from app.domain.models import Base as AppBase
 from app.domain.models import Network
@@ -16,6 +17,8 @@ async def databases():
     dbs = get_databases()
     async with dbs.app_engine.begin() as conn:
         await conn.run_sync(AppBase.metadata.create_all)
+    async with dbs.credentials_engine.begin() as conn:
+        await conn.run_sync(CredentialsBase.metadata.create_all)
     async with dbs.app_session_factory() as session:
         from app.domain.bootstrap import ensure_default_site
 

@@ -30,7 +30,16 @@ async def _run(databases, targets: list[str]) -> int:
         return run.id
 
 
+async def _logged_in(databases, run_id: int, ip: str) -> None:
+    async with databases.app_session_factory() as session:
+        step = AiRunStep(run_id=run_id, idx=0, kind="tool", name="ssh_readonly")
+        step.request, step.response = {"host": ip, "command": "uptime"}, {"stdout": "up"}
+        session.add(step)
+        await session.commit()
+
+
 async def _finding(databases, run_id: int, ip: str, kind: str, title: str, severity: str = "info") -> None:
+    await _logged_in(databases, run_id, ip)
     await dispatch(
         databases,
         "record_finding",
@@ -224,3 +233,33 @@ async def test_a_report_can_be_made_while_an_alert_is_active(client: AsyncClient
     report = await client.post("/api/reports/snapshot")
     assert report.status_code == 201
     assert "| Host gone | device backup | firing |" in report.json()["content"]
+
+
+@pytest.mark.asyncio
+async def test_os_patch_and_health_need_a_login_to_that_host_in_this_run(client: AsyncClient) -> None:
+    databases = get_databases()
+    await _device(client, "web1", "10.0.0.5", await _network(client, "Lab", "10.0.0.0/24"))
+    run_id = await _run(databases, [])
+
+    def health(ip: str) -> dict[str, str]:
+        return {"ip": ip, "kind": "performance", "title": "Health OK"}
+
+    async def record(arguments: dict[str, str]) -> dict:
+        return await dispatch(databases, "record_finding", arguments, agent_name="bellaco", run_id=run_id)
+
+    refused = await record(health("10.0.0.5"))
+    assert refused["recorded"] is False and "Nobody logged in to 10.0.0.5" in refused["note"]
+    outside = {"ip": "10.0.0.5", "kind": "vulnerability", "title": "Old nginx", "severity": "medium"}
+    assert (await record(outside))["recorded"]
+
+    async with databases.app_session_factory() as session:
+        failed = AiRunStep(run_id=run_id, idx=0, kind="tool", name="ssh_readonly")
+        failed.request, failed.response = {"host": "10.0.0.5"}, {"error": "no credential accepted"}
+        session.add(failed)
+        await session.commit()
+    again = await record(health("10.0.0.5"))
+    assert again["recorded"] is False
+
+    await _logged_in(databases, run_id, "10.0.0.5")
+    ok = await record(health("10.0.0.5"))
+    assert ok["recorded"] is True

@@ -82,7 +82,9 @@ SCHEMAS: list[dict[str, Any]] = [
         "list_inspect_targets",
         "List what you may inspect: integrations (Linux over SSH, Windows over WinRM, Proxmox) with "
         "their os_kind, "
-        "the device they reach, and the web services that http_inspect can check. Read-only; no credentials.",
+        "the device they reach, and the web services that http_inspect can check. When you may use the "
+        "credential pool, also pool_hosts: hosts with SSH or WinRM open but no integration, to inspect "
+        "with host instead of integration_id. Read-only; no credentials.",
         {},
         [],
     ),
@@ -135,14 +137,14 @@ SCHEMAS: list[dict[str, Any]] = [
     _schema(
         "god_shell",
         "Run ANY command on one host, without restrictions: pipes, quotes, redirects, sudo, writes and "
-        "deletes all run as given. via ssh (the default: a Linux shell, or cmd.exe on Windows OpenSSH) or "
-        "winrm (PowerShell). Returns exit status, stdout and stderr. Say what a command changes before "
-        "you run it.",
+        "deletes all run as given. via ssh for Linux and other Unix hosts, winrm (PowerShell) for "
+        "Windows. Give integration_id, or host to use a stored login that opens it. Returns exit status, "
+        "stdout and stderr. Say what a command changes before you run it.",
         {
             "integration_id": _ID,
             "host": _HOST,
             "port": _PORT,
-            "via": {"type": "string", "enum": ["ssh", "winrm"], "description": "ssh (default) or winrm"},
+            "via": {"type": "string", "enum": ["ssh", "winrm"], "description": "winrm for Windows, else ssh"},
             "command": {"type": "string", "description": "The command line, run as given"},
         },
         ["command"],
@@ -178,6 +180,20 @@ async def _load(
     return integration, credential
 
 
+async def _same_host(databases: Databases, integration: Integration, host: str) -> None:
+    """A model sometimes passes one host's integration_id with another host: the command would run on the
+    integration's host while the agent believes it read `host`, and record what it saw under the wrong IP."""
+    ip, _ = await credential_pool._locate(databases, host)
+    async with databases.app_session_factory() as session:
+        device = await session.get(Device, integration.config.get("device_id", -1))
+    reaches = {str(a) for a in (integration.config.get("host"), device and device.primary_ip) if a}
+    if ip not in reaches:
+        raise AgentToolError(
+            f"integration_id {integration.id} reaches {', '.join(sorted(reaches))}, not {host}: "
+            "give only host to use a stored login for it"
+        )
+
+
 async def _access(
     databases: Databases,
     arguments: dict[str, Any],
@@ -185,11 +201,14 @@ async def _access(
     agent_name: str | None,
     *,
     mutating: bool = False,
+    scope: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
     """(config, credential, extra result fields, display name) for an integration_id, or - when the agent
     gave a host - for a credential the pool resolver chose. The credential stays a local variable."""
     if arguments.get("integration_id") is not None:
         integration, credential = await _load(databases, arguments["integration_id"], type_key)
+        if arguments.get("host"):
+            await _same_host(databases, integration, str(arguments["host"]))
         return integration.config, credential, {}, integration.name
     host = arguments.get("host")
     if not host:
@@ -202,6 +221,7 @@ async def _access(
         str(host),
         mutating=mutating,
         port=int(port) if port else None,
+        scope=scope,
     )
     extra = {"credential_used": {"label": resolved.label, "source": resolved.source}, **resolved.notes}
     return resolved.config, resolved.credential, extra, resolved.ip
@@ -236,11 +256,7 @@ async def list_inspect_targets(
             )
         )
         devices = {d.id: d for d in await session.scalars(select(Device))}
-        services = list(
-            await session.scalars(
-                select(Service).where(Service.service_type.in_([ServiceType.HTTP, ServiceType.HTTPS]))
-            )
-        )
+        services = list(await session.scalars(select(Service)))
     targets = []
     for integration in integrations:
         kind = OS_KINDS.get(integration.integration_type)
@@ -262,6 +278,7 @@ async def list_inspect_targets(
                 "ip": device.primary_ip if device else integration.config.get("host"),
             }
         )
+    pool = await credential_pool.pool_summary(databases, agent_name)
     web = [
         {
             "service_id": s.id,
@@ -270,7 +287,7 @@ async def list_inspect_targets(
             "device": devices[s.device_id].display_name if s.device_id in devices else None,
         }
         for s in services
-        if (s.config or {}).get("url")
+        if s.service_type in (ServiceType.HTTP, ServiceType.HTTPS) and (s.config or {}).get("url")
     ]
     return {
         "banana": {
@@ -279,8 +296,30 @@ async def list_inspect_targets(
         },
         "integrations": targets,
         "web_services": web,
-        "credential_pool": await credential_pool.pool_summary(databases, agent_name),
+        "credential_pool": pool,
+        "pool_hosts": _pool_hosts(devices, services, targets) if pool["scope"] != "bound" else [],
     }
+
+
+POOL_PORTS = {22: "ssh", 5985: "winrm", 5986: "winrm"}
+
+
+def _pool_hosts(
+    devices: dict[int, Device], services: list[Service], targets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Known hosts with SSH or WinRM open and no integration: only a pool credential can reach them."""
+    covered = {t["ip"] for t in targets}
+    hosts: dict[tuple[str, str], dict[str, Any]] = {}
+    for s in services:
+        via = POOL_PORTS.get(s.port or 0)
+        device = devices.get(s.device_id or -1)
+        if via is None or device is None or not device.primary_ip or device.primary_ip in covered:
+            continue
+        hosts.setdefault(
+            (device.primary_ip, via),
+            {"host": device.primary_ip, "device": device.display_name, "via": via, "port": s.port},
+        )
+    return sorted(hosts.values(), key=lambda h: (h["host"], h["via"]))
 
 
 def _command(arguments: dict[str, Any]) -> str:
@@ -516,8 +555,10 @@ async def apply_updates(
 
 async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name: str | None = None) -> Any:
     """Runs any command: no allowlist and no guardrails. Only an agent given it by hand, with "May change
-    hosts", holds it, or the web chat when its own god_shell setting is on (agent_name None: host-bound
-    integrations only). The credential stays a local variable, as in every other inspection tool."""
+    hosts", holds it, or the chat when its own god_shell setting is on. The chat (agent_name None) may use
+    network-bound and pooled logins too: turning its god tool on is the owner's explicit consent, so the
+    apply_updates pool safeguard that still limits agents does not apply. The credential stays a local
+    variable, as in every other inspection tool."""
     command = str(arguments.get("command") or "").strip()
     if not command:
         raise AgentToolError("give a command")
@@ -525,7 +566,10 @@ async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name:
     if via not in ("ssh", "winrm"):
         raise AgentToolError("via must be ssh or winrm")
     type_key = "generic_ssh" if via == "ssh" else "windows_winrm"
-    config, credential, extra, name = await _access(databases, arguments, type_key, agent_name, mutating=True)
+    chat = agent_name is None
+    config, credential, extra, name = await _access(
+        databases, arguments, type_key, agent_name, mutating=not chat, scope="pool" if chat else None
+    )
     if not config.get("host"):
         raise AgentToolError("this integration has no host configured yet (it's a credential wallet entry)")
     who = agent_name or "the chat assistant"

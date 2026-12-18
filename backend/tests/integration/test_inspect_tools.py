@@ -154,6 +154,22 @@ async def _add_ssh_integration_windows(dbs, port: int, host_key: str | None) -> 
         return integration.id
 
 
+async def test_an_integration_id_for_another_host_is_refused(databases, ssh_server):
+    # Seen on a real run: the model gave one host's integration_id with another host, read the first host
+    # and believed it had read the second.
+    server, key = ssh_server
+    integration_id = await _add_ssh_integration(databases, server.get_port(), key)
+
+    async def call(host: str) -> dict:
+        arguments = {"integration_id": integration_id, "host": host, "command": "uname -a"}
+        return await agent_tools.dispatch(databases, "ssh_readonly", arguments, enabled=["ssh_readonly"])
+
+    with pytest.raises(agent_tools.AgentToolError, match="reaches 127.0.0.1, not 10.0.0.9"):
+        await call("10.0.0.9")
+    assert commands_run == []
+    assert (await call("lab"))["stdout"] == "Linux lab 6.1.0\n"
+
+
 async def test_ssh_readonly_runs_an_allowed_command_with_a_password_credential(databases, ssh_server):
     """A generic_ssh integration created with a password credential (no private_key at all) must work
     end-to-end through the agent's own ssh_readonly tool, the same as a key-based one - this is the exact

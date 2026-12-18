@@ -172,9 +172,10 @@ async def _candidates(
     network_id: int | None,
     settings: AiModeSettings,
     mutating: bool,
+    scope: str | None = None,
 ) -> list[Candidate]:
     types = TOOL_CREDENTIAL_TYPES[type_key]
-    scope = agent.credential_scope if agent else "bound"
+    scope = scope or (agent.credential_scope if agent else "bound")
     selected = set(agent.credential_scope_ids or []) if agent else set()
     async with databases.app_session_factory() as session:
         integrations = list(
@@ -345,8 +346,10 @@ async def resolve(
     *,
     mutating: bool = False,
     port: int | None = None,
+    scope: str | None = None,
 ) -> Resolved:
-    """Picks, verifies and returns a credential for `host`, or raises AgentToolError saying why not."""
+    """Picks, verifies and returns a credential for `host`, or raises AgentToolError saying why not.
+    `scope` overrides the agent's credential_scope (the chat's god tool, which has no agent row)."""
     ip, device = await _locate(databases, host)
     async with databases.app_session_factory() as session:
         settings = await ensure_default_ai_mode_settings(session)
@@ -354,7 +357,9 @@ async def resolve(
             await session.scalar(select(AiAgent).where(AiAgent.name == agent_name)) if agent_name else None
         )
     network_id, _ = await _check_scope(databases, ip, device, settings)
-    candidates = await _candidates(databases, agent, type_key, ip, device, network_id, settings, mutating)
+    candidates = await _candidates(
+        databases, agent, type_key, ip, device, network_id, settings, mutating, scope
+    )
     if not candidates:
         raise AgentToolError(
             f"no stored credential may be used for {type_key} on {ip}: no integration is bound to it"

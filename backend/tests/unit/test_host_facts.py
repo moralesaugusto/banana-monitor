@@ -6,16 +6,28 @@ import json
 import pytest
 from sqlalchemy import select
 
+from app.credentials.models import CredentialsBase
 from app.db.session import get_databases
 from app.domain.bootstrap import (
     ensure_default_agents,
     ensure_default_ai_mode_settings,
     ensure_default_discovery_settings,
 )
-from app.domain.enums import DeviceType
-from app.domain.models import AiRunStep, Base, Device, HostFinding, Integration, Network, Report, Site
+from app.domain.enums import DeviceType, ServiceType
+from app.domain.models import (
+    AiAgent,
+    AiRunStep,
+    Base,
+    Device,
+    HostFinding,
+    Integration,
+    Network,
+    Report,
+    Service,
+    Site,
+)
 from app.llm import host_facts
-from app.llm.agent import create_run
+from app.llm.agent import Recorder, create_run
 from app.llm.agent_tools import dispatch
 from app.llm.host_facts import Fact, parse_linux
 from app.llm.orchestrator import run_agent
@@ -98,12 +110,87 @@ async def test_proxmox_without_permission_says_not_checked(monkeypatch: pytest.M
     assert updates.title == "Pending updates could not be checked" and "PVEAuditor" in updates.detail
 
 
+HEALTHY = """#load
+0.30 0.25 0.20 1/200 999
+#memavail
+MemAvailable:     774144 kB
+#disk
+Filesystem 1024-blocks Used Available Capacity Mounted on
+/dev/sda1 30000000 12000000 18000000 40% /
+#failed
+#reboot
+"""
+
+
+def test_health_ok_carries_the_numbers() -> None:
+    health = parse_linux(DEBIAN + HEALTHY)[-1]
+    assert (health.kind, health.severity, health.title) == ("performance", "info", "Health OK")
+    assert health.detail == (
+        "5-minute load 0.25 on 4 CPU threads, 50% of memory available, fullest disk / at 40%, "
+        "no failed services, no reboot pending"
+    )
+
+
+def test_each_health_problem_is_its_own_finding() -> None:
+    sick = (
+        HEALTHY.replace("0.30 0.25", "9.0 9.5")
+        .replace("774144", "77414")
+        .replace("40% /", "95% /")
+        .replace("#failed\n", "#failed\nnginx.service loaded failed failed nginx\n")
+        .replace("#reboot\n", "#reboot\n/var/run/reboot-required\n")
+    )
+    titles = [f.title for f in parse_linux(DEBIAN + sick) if f.kind == "performance"]
+    assert titles == ["High load", "Low memory", "Disk / 95% full", "1 failed service(s)", "Reboot pending"]
+
+
+def test_a_shell_that_is_not_linux_claims_nothing() -> None:
+    assert parse_linux("#os\n#kernel\nInvalid command\n" + HEALTHY) == []
+
+
+async def test_hosts_only_a_pooled_login_opens_are_read_at_run_start(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with databases.app_session_factory() as session:
+        site = await session.scalar(select(Site))
+        pooled = Device(
+            site_id=site.id, display_name="pooled", primary_ip="10.0.0.3", device_type=DeviceType.OTHER
+        )
+        session.add(pooled)
+        await session.flush()
+        session.add(Service(device_id=pooled.id, name="ssh", service_type=ServiceType.TCP, port=22))
+        await session.commit()
+    read: list[tuple[str, int, str]] = []
+
+    async def from_pool(databases: object, ip: str, port: int, agent_name: str) -> list[Fact]:
+        read.append((ip, port, agent_name))
+        return [Fact("os", "info", "Debian 13", "")]
+
+    async def unreachable(databases: object, integration_id: int) -> list[Fact]:
+        raise AgentToolError("no answer")
+
+    monkeypatch.setattr(host_facts, "_pooled_linux", from_pool)
+    monkeypatch.setattr(host_facts, "_linux", unreachable)
+    monkeypatch.setattr(host_facts, "_proxmox", unreachable)
+    run_id = await create_run(databases, [], False)
+    lines = await host_facts.collect(databases, Recorder(databases, run_id), run_id, [], ["bellaco"])
+    assert read == [("10.0.0.3", 22, "bellaco")] and lines[0] == "- 10.0.0.3: Debian 13. "
+
+    async with databases.app_session_factory() as session:
+        (await session.scalar(select(AiAgent).where(AiAgent.name == "bellaco"))).credential_scope = "bound"
+        await session.commit()
+    read.clear()
+    await host_facts.collect(databases, Recorder(databases, run_id), run_id, [], ["bellaco"])
+    assert read == []
+
+
 @pytest.fixture
 async def databases():
     dbs = get_databases()
     await dbs.apply_pragmas()
     async with dbs.app_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    async with dbs.credentials_engine.begin() as conn:
+        await conn.run_sync(CredentialsBase.metadata.create_all)
     async with dbs.app_session_factory() as session:
         site = Site(name="s")
         session.add(site)

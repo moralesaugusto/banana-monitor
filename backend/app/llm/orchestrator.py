@@ -969,7 +969,10 @@ async def run_agent(databases: Databases, run_id: int) -> None:
             "record_finding" in a.enabled_tools and {"ssh_readonly", "proxmox_get"} & set(a.enabled_tools)
             for a in agents.values()
         ):
-            ctx.facts = await host_facts.collect(databases, ctx.recorder, run_id, targets)
+            readers = [
+                a.name for a in agents.values() if {"record_finding", "ssh_readonly"} <= set(a.enabled_tools)
+            ]
+            ctx.facts = await host_facts.collect(databases, ctx.recorder, run_id, targets, readers)
         # Subscribe every agent before the first message is published, so none can be missed.
         for name in agents:
             start_agent(ctx, name)

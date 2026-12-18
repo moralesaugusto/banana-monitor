@@ -16,8 +16,8 @@ from app.domain.bootstrap import (
     ensure_default_discovery_settings,
     ensure_default_site,
 )
-from app.domain.enums import CredentialType, DeviceType
-from app.domain.models import AiAgent, Device, Event, Integration, SshHostKey
+from app.domain.enums import CredentialType, DeviceType, ServiceType
+from app.domain.models import AiAgent, Device, Event, Integration, Service, SshHostKey
 from app.domain.models import Base as AppBase
 from app.integrations.generic_ssh import hostkey
 from app.llm import agent_tools, credential_pool
@@ -247,6 +247,21 @@ async def test_apply_updates_does_not_use_pool_credentials_by_default(databases,
     assert attempts == []
 
 
+async def test_the_chat_god_tool_uses_pooled_logins(databases, ssh_server) -> None:
+    # The chat has no agent row: without the "pool" scope its god_shell would only see host-bound logins.
+    from app.llm import inspect_tools
+
+    port, line = ssh_server
+    await _credential(databases, "right", GOOD)
+    await _approve_key(databases, port, line)
+
+    result = await inspect_tools.god_shell(databases, {"host": "127.0.0.1", "port": port, "command": "id"})
+
+    assert result["stdout"].startswith("Linux")
+    assert result["credential_used"] == {"label": "right", "source": "pool"}
+    assert GOOD not in json.dumps(result)
+
+
 async def test_a_host_outside_the_inventory_needs_the_safeguard_relaxed(databases) -> None:
     async with databases.app_session_factory() as session:
         settings = await ensure_default_ai_mode_settings(session)
@@ -271,6 +286,46 @@ async def test_list_inspect_targets_names_pool_credentials_but_never_secrets(dat
         "scope": "pool",
         "credentials": [{"label": "in-pool", "credential_type": "ssh_password"}],
     }
+
+
+async def test_pool_hosts_lists_ssh_and_winrm_hosts_without_an_integration(databases) -> None:
+    async with databases.app_session_factory() as session:
+        site = await ensure_default_site(session)
+        linux, windows, bound = (
+            Device(site_id=site.id, display_name=name, primary_ip=ip, device_type=DeviceType.LINUX)
+            for name, ip in (("linux", "10.0.0.5"), ("windows", "10.0.0.6"), ("bound", "10.0.0.7"))
+        )
+        session.add_all([linux, windows, bound])
+        await session.flush()
+        session.add_all(
+            [
+                Service(device_id=linux.id, name="ssh", service_type=ServiceType.TCP, port=22),
+                Service(device_id=linux.id, name="web", service_type=ServiceType.TCP, port=80),
+                Service(device_id=windows.id, name="winrm", service_type=ServiceType.TCP, port=5985),
+                Service(device_id=bound.id, name="ssh", service_type=ServiceType.TCP, port=22),
+                Integration(
+                    integration_type="generic_ssh",
+                    name="bound",
+                    config={"host": "10.0.0.7", "device_id": bound.id},
+                    credential_id=99,
+                ),
+            ]
+        )
+        await session.commit()
+
+    await _agent(databases, scope="bound")
+    result = await agent_tools.dispatch(databases, "list_inspect_targets", {}, agent_name="bellaco")
+    assert result["pool_hosts"] == []
+
+    async with databases.app_session_factory() as session:
+        agent = await session.scalar(select(AiAgent).where(AiAgent.name == "bellaco"))
+        agent.credential_scope = "pool"
+        await session.commit()
+    result = await agent_tools.dispatch(databases, "list_inspect_targets", {}, agent_name="bellaco")
+    assert result["pool_hosts"] == [
+        {"host": "10.0.0.5", "device": "linux", "via": "ssh", "port": 22},
+        {"host": "10.0.0.6", "device": "windows", "via": "winrm", "port": 5985},
+    ]
 
 
 # --- submit_http_form with stored credentials -------------------------------------------------

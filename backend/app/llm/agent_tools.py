@@ -38,9 +38,11 @@ from app.domain.models import (
     FINDING_SEVERITIES,
     AiAgent,
     AiAgentMemory,
+    AiRunStep,
     Device,
     DeviceAddress,
     HostFinding,
+    Integration,
     Network,
     Report,
     utcnow,
@@ -782,6 +784,39 @@ async def report_open_ports(databases: Databases, arguments: dict[str, Any]) -> 
     return {"reported": True, "ip": ip, "ports": ports, **_scope_note(ip, in_scope)}
 
 
+LOGIN_TOOLS = ("host_facts", "ssh_readonly", "winrm_readonly", "proxmox_get", "god_shell")
+"""Tools whose successful call means someone read the host from inside, which an os, patch or performance
+finding needs."""
+
+
+async def _read_from_inside(session: Any, run_id: int, ip: str) -> bool:
+    steps = await session.scalars(
+        select(AiRunStep).where(
+            AiRunStep.run_id == run_id, AiRunStep.kind == "tool", AiRunStep.name.in_(LOGIN_TOOLS)
+        )
+    )
+    ids: set[Any] = set()
+    for step in steps:
+        request, response = step.request or {}, step.response
+        if not isinstance(request, dict) or not isinstance(response, dict) or "error" in response:
+            continue
+        if ip in (request.get("ip"), request.get("host")):
+            return True
+        if request.get("integration_id") is not None:
+            ids.add(request["integration_id"])
+    for integration_id in ids:
+        try:
+            integration = await session.get(Integration, int(integration_id))
+        except (TypeError, ValueError):
+            continue
+        if integration is None:
+            continue
+        device = await session.get(Device, integration.config.get("device_id", -1))
+        if ip in (integration.config.get("host"), device.primary_ip if device else None):
+            return True
+    return False
+
+
 async def record_finding(
     databases: Databases,
     arguments: dict[str, Any],
@@ -816,6 +851,14 @@ async def record_finding(
             )
             if exact:
                 return {"recorded": False, "note": f"Banana already read this from the host: {exact}"}
+        if kind in host_facts.EXACT_KINDS and run_id is not None and not await _read_from_inside(
+            session, run_id, ip
+        ):
+            return {
+                "recorded": False,
+                "note": f"Nobody logged in to {ip} in this run, so its {kind} is unknown. Record a {kind} "
+                "finding only from a command's output on that host; the report lists it as not assessed.",
+            }
         existing = await session.scalar(
             select(HostFinding).where(
                 HostFinding.ip == ip,

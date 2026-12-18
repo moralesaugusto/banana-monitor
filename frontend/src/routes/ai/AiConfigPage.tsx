@@ -795,7 +795,7 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
               if (
                 e.target.checked &&
                 !confirm(
-                  'The chat assistant will be able to run any command on every host with a login bound to it, with no guardrails and no approval. Turn on the god tool?',
+                  'The chat assistant will be able to run any command on every host that a bound or pooled login opens, with no guardrails and no approval. Turn on the god tool?',
                 )
               )
                 return
@@ -808,7 +808,8 @@ function AssistantForm({ initial }: { initial: AssistantConfig }) {
         </label>
         <p className="mt-1 text-xs text-fg-muted">
           Separate from full access. On: the web chat may run any command on a host over SSH or WinRM,
-          using the integration bound to that host. Every command leaves a warning event. Off by default.
+          using the host's own integration, a Network binding or any pooled login. Every command leaves a
+          warning event. Off by default.
         </p>
         <label className={`mt-3 flex items-center gap-2 text-sm font-medium ${godShell ? 'text-fg' : 'text-fg-subtle'}`}>
           <input
