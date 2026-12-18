@@ -21,6 +21,9 @@ from app.integrations.tls import explain, normalize_pem
 from app.integrations.windows_winrm import parsers
 from app.integrations.windows_winrm.commands import HEALTH_SCRIPT
 
+HTTP_PORT = 5985
+"""Windows' default WinRM listener. Plain HTTP, so NTLM message encryption is required there."""
+
 
 class WindowsWinrmConfig(BaseModel):
     device_id: int | None = Field(
@@ -34,7 +37,7 @@ class WindowsWinrmConfig(BaseModel):
         "it against any host it finds that looks like this, and auto-creates this integration on the "
         "first match.",
     )
-    port: int = Field(default=5986, description="WinRM HTTPS port. Plain HTTP (5985) is not supported.")
+    port: int = Field(default=5986, description="5986 is HTTPS. 5985 is HTTP, encrypted by NTLM.")
     verify_tls: bool = Field(
         default=False,
         description="Verify the certificate against a trusted root. Off by default: Windows machines on "
@@ -85,8 +88,11 @@ def _run_powershell_sync(
             with os.fdopen(handle, "w") as f:
                 f.write(normalize_pem(config.tls_ca_pem))
             kwargs.update(server_cert_validation="validate", ca_trust_path=ca_file)
+        scheme = "https"
+        if config.port == HTTP_PORT:
+            scheme, kwargs["message_encryption"] = "http", "always"
         session = winrm.Session(
-            f"https://{config.host}:{config.port}/wsman",
+            f"{scheme}://{config.host}:{config.port}/wsman",
             auth=(credential["username"], credential["password"]),
             transport="ntlm",
             read_timeout_sec=int(config.timeout_seconds) + 5,
@@ -105,7 +111,7 @@ def _run_powershell_sync(
 async def run_powershell(
     config: dict[str, Any], credential: dict[str, Any], script: str
 ) -> tuple[int, str, str]:
-    """Runs `script` over WinRM (HTTPS, NTLM): a fixed script, or one the command policy accepted."""
+    """Runs `script` over WinRM (NTLM, encrypted): a fixed script, or one the command policy accepted."""
     cfg = WindowsWinrmConfig.model_validate(config)
     return await asyncio.to_thread(_run_powershell_sync, cfg, credential, script)
 
@@ -133,7 +139,7 @@ class WindowsWinrmPlugin:
             return ValidationResult(
                 ok=False,
                 message=f"Could not connect or authenticate to {cfg.host}:{cfg.port} over WinRM - "
-                "check the host, port, username and password, and that the WinRM HTTPS listener is up.",
+                "check the host, port, username and password, and that the WinRM listener is up.",
             )
         return ValidationResult(ok=True)
 

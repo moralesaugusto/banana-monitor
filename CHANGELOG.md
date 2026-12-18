@@ -8,7 +8,8 @@ What changed in each release, in short. The newest is first.
 - Fixed: an agent could run a command on one host while believing it read another, and record what it saw under the wrong address.
 - Fixed: the Health Inspector recorded "All checks passed" for hosts it never logged in to. Health, OS and update findings now need a login to that host, and hosts nobody could open are listed as not assessed.
 - Fixed: the Health Inspector ran out of steps after a few hosts. Banana now reads each host's health itself in one login, including hosts only a pooled login opens.
-- Fixed: the chat assistant's god tool could not use pooled logins or chose SSH for Windows hosts.
+- Fixed: WinRM never worked on port 5985, the one Windows opens by default, and a good login was reported as refused. It now works there, with encryption required.
+- Fixed: the god tool could not use pooled logins. It now tries every one of them, for agents and for the chat assistant, and is pointed to WinRM on a Windows host.
 - Fixed: an agent's page said every change needs your approval, also when the agent holds the god tool, which never asks. The "May change hosts" option now says which tool asks and which does not.
 
 ## [1.8.4] - 2026-12-18

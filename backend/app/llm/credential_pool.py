@@ -51,7 +51,8 @@ pool cannot lock an account or trip fail2ban. Relaxed by AiModeSettings.cred_no_
 MEMORY_SECONDS = 900.0
 PORT_CHECK_SECONDS = 3.0
 
-TOOL_PORTS = {"generic_ssh": 22, "windows_winrm": 5986, "proxmox": 8006}
+TOOL_PORTS = {"generic_ssh": (22,), "windows_winrm": (5986, 5985), "proxmox": (8006,)}
+"""The ports to try, in order, when nobody named one."""
 HTTP_TYPE_KEY = "http"
 TOOL_CREDENTIAL_TYPES = {
     "generic_ssh": {CredentialType.SSH_KEY, CredentialType.SSH_PASSWORD},
@@ -240,6 +241,8 @@ async def _candidates(
     else:
         wallet = [i.credential_id for i in integrations if not i.config.get("host")]
         pooled = [cid for cid, row in stored.items() if row.in_agent_pool]
+        if agent and agent.credential_scope == "selected":
+            pooled += selected  # `scope` widened this agent to the pool: keep what it was given by hand
         for credential_id in sorted({*pooled, *(w for w in wallet if w is not None)}):
             add(credential_id, "pool")
     return out
@@ -251,6 +254,19 @@ async def _decrypt(databases: Databases, credential_id: int) -> dict[str, Any] |
             return await CredentialService(get_secret_box()).get_decrypted(session, credential_id)
     except (CredentialNotFoundError, MasterKeyError):
         return None
+
+
+async def _first_answering(ip: str, ports: tuple[int, ...]) -> int | None:
+    for port in ports:
+        if await _port_answers(ip, port):
+            return port
+    return None
+
+
+async def _winrm_hint(type_key: str, ip: str) -> str:
+    if type_key != "generic_ssh" or not await _first_answering(ip, TOOL_PORTS["windows_winrm"]):
+        return ""
+    return ". It answers on WinRM, so it is probably Windows: use WinRM instead of SSH"
 
 
 async def _port_answers(ip: str, port: int) -> bool:
@@ -349,7 +365,7 @@ async def resolve(
     scope: str | None = None,
 ) -> Resolved:
     """Picks, verifies and returns a credential for `host`, or raises AgentToolError saying why not.
-    `scope` overrides the agent's credential_scope (the chat's god tool, which has no agent row)."""
+    `scope` overrides the agent's credential_scope (god_shell, which always gets the pool)."""
     ip, device = await _locate(databases, host)
     async with databases.app_session_factory() as session:
         settings = await ensure_default_ai_mode_settings(session)
@@ -388,13 +404,19 @@ async def resolve(
             return merged
         return base
 
-    default_port = TOOL_PORTS[type_key]
+    defaults = TOOL_PORTS[type_key]
     port = port or next(
-        (c.integration.config.get("port", default_port) for c in candidates if c.integration is not None),
-        default_port,
+        (c.integration.config.get("port", defaults[0]) for c in candidates if c.integration is not None),
+        None,
     )
-    if not await _port_answers(ip, port):
-        raise AgentToolError(f"{ip}:{port} does not answer; no credential was tried")
+    ports = (port,) if port else defaults
+    port = await _first_answering(ip, ports)
+    if port is None:
+        named = " and ".join(f"{ip}:{p}" for p in ports)
+        raise AgentToolError(
+            f"{named} does not answer, so the {len(candidates)} stored credential(s) for it were not tried"
+            + await _winrm_hint(type_key, ip)
+        )
     gated_line: str | None = None
 
     limit = None if settings.cred_no_attempt_limit else MAX_ATTEMPTS_PER_HOST
@@ -443,8 +465,8 @@ async def resolve(
             config_for(candidate, port, key_line), candidate.label, candidate.source, ip, credential, notes
         )
     raise AgentToolError(
-        f"none of the {tried or len(candidates)} stored credential(s) allowed for {type_key} "
-        f"was accepted by {ip}"
+        f"{ip} refused the login: {tried or len(candidates)} stored credential(s) for {type_key} exist and "
+        f"none of them was accepted by {ip}" + await _winrm_hint(type_key, ip)
     )
 
 

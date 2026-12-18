@@ -20,7 +20,7 @@ from app.domain.enums import CredentialType, DeviceType, ServiceType
 from app.domain.models import AiAgent, Device, Event, Integration, Service, SshHostKey
 from app.domain.models import Base as AppBase
 from app.integrations.generic_ssh import hostkey
-from app.llm import agent_tools, credential_pool
+from app.llm import agent_tools, credential_pool, inspect_tools
 from app.llm.tool_base import AgentToolError
 
 GOOD = "the-good-password"
@@ -247,19 +247,72 @@ async def test_apply_updates_does_not_use_pool_credentials_by_default(databases,
     assert attempts == []
 
 
-async def test_the_chat_god_tool_uses_pooled_logins(databases, ssh_server) -> None:
-    # The chat has no agent row: without the "pool" scope its god_shell would only see host-bound logins.
-    from app.llm import inspect_tools
-
+@pytest.mark.parametrize("scope", [None, "bound", "pool", "selected"])
+async def test_the_god_tool_always_uses_pooled_logins(databases, ssh_server, scope: str | None) -> None:
+    # None is the chat, which has no agent row. cred_pool_for_updates is off, its default.
     port, line = ssh_server
     await _credential(databases, "right", GOOD)
     await _approve_key(databases, port, line)
+    if scope:
+        await _agent(databases, scope=scope)
+    arguments = {"host": "127.0.0.1", "port": port, "command": "id"}
 
-    result = await inspect_tools.god_shell(databases, {"host": "127.0.0.1", "port": port, "command": "id"})
+    result = await inspect_tools.god_shell(databases, arguments, "bellaco" if scope else None)
 
     assert result["stdout"].startswith("Linux")
     assert result["credential_used"] == {"label": "right", "source": "pool"}
     assert GOOD not in json.dumps(result)
+
+
+async def test_the_god_tool_keeps_the_credentials_selected_for_the_agent(databases, ssh_server) -> None:
+    port, line = ssh_server
+    chosen = await _credential(databases, "chosen", GOOD, pool=False)
+    await _approve_key(databases, port, line)
+    await _agent(databases, scope="selected", ids=[chosen])
+    arguments = {"host": "127.0.0.1", "port": port, "command": "id"}
+
+    result = await inspect_tools.god_shell(databases, arguments, "bellaco")
+    assert result["credential_used"]["label"] == "chosen"
+
+
+async def test_winrm_without_a_port_falls_back_to_the_default_windows_listener(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _http_credential(databases, "windows", CredentialType.BASIC_AUTH, _ba(GOOD))
+    probed: list[int] = []
+
+    async def answers(ip: str, port: int) -> bool:
+        return port == 5985
+
+    async def probe(type_key: str, ip: str, port: int, credential: dict) -> bool:
+        probed.append(port)
+        return True
+
+    monkeypatch.setattr(credential_pool, "_port_answers", answers)
+    monkeypatch.setattr(credential_pool, "_probe", probe)
+    found = await credential_pool.resolve(databases, None, "windows_winrm", "127.0.0.1", scope="pool")
+    assert probed == [5985] and found.config["port"] == 5985
+
+    with pytest.raises(AgentToolError, match="127.0.0.1:5986 does not answer"):
+        await credential_pool.resolve(databases, None, "windows_winrm", "127.0.0.1", port=5986, scope="pool")
+
+
+async def test_refused_ssh_on_a_windows_host_points_to_winrm(
+    databases, ssh_server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port, line = ssh_server
+    await _credential(databases, "wrong", BAD)
+    await _agent(databases)
+    await _approve_key(databases, port, line)
+
+    async def answers(ip: str, asked: int) -> bool:
+        return asked in (port, 5985)
+
+    monkeypatch.setattr(credential_pool, "_port_answers", answers)
+    with pytest.raises(AgentToolError, match="was accepted by 127.0.0.1. It answers on WinRM"):
+        await _call(databases, port)
+    with pytest.raises(AgentToolError, match="were not tried. It answers on WinRM"):
+        await _call(databases, port + 1)
 
 
 async def test_a_host_outside_the_inventory_needs_the_safeguard_relaxed(databases) -> None:

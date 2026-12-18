@@ -555,10 +555,10 @@ async def apply_updates(
 
 async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name: str | None = None) -> Any:
     """Runs any command: no allowlist and no guardrails. Only an agent given it by hand, with "May change
-    hosts", holds it, or the chat when its own god_shell setting is on. The chat (agent_name None) may use
-    network-bound and pooled logins too: turning its god tool on is the owner's explicit consent, so the
-    apply_updates pool safeguard that still limits agents does not apply. The credential stays a local
-    variable, as in every other inspection tool."""
+    hosts", holds it, or the chat (agent_name None) when its own god_shell setting is on. Turning it on is the
+    owner's consent to use every login, so it always gets the pool: neither the agent's credential_scope nor
+    the apply_updates pool safeguard applies. The credential stays a local variable, as in every other
+    inspection tool."""
     command = str(arguments.get("command") or "").strip()
     if not command:
         raise AgentToolError("give a command")
@@ -566,9 +566,8 @@ async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name:
     if via not in ("ssh", "winrm"):
         raise AgentToolError("via must be ssh or winrm")
     type_key = "generic_ssh" if via == "ssh" else "windows_winrm"
-    chat = agent_name is None
     config, credential, extra, name = await _access(
-        databases, arguments, type_key, agent_name, mutating=not chat, scope="pool" if chat else None
+        databases, arguments, type_key, agent_name, scope="pool"
     )
     if not config.get("host"):
         raise AgentToolError("this integration has no host configured yet (it's a credential wallet entry)")

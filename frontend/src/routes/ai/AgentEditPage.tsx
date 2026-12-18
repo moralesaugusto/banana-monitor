@@ -737,7 +737,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                             e.target.checked &&
                             tool === 'god_shell' &&
                             !confirm(
-                              'This agent can run any command on every host it can log in to, with no guardrails and no approval. Turn on the god tool?',
+                              'This agent can run any command on every host that any pooled login opens, whatever its Stored credentials setting, with no guardrails and no approval. Turn on the god tool?',
                             )
                           )
                             return
