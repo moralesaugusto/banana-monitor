@@ -439,6 +439,24 @@ async def test_apply_updates_is_dry_run_safe_and_audited(databases, ssh_server):
     assert len(events) == 1 and "lab ssh" in events[0].message
 
 
+async def test_god_shell_runs_any_command_as_given_and_audits_it(databases, ssh_server):
+    server, key = ssh_server
+    integration_id = await _add_ssh_integration(databases, server.get_port(), key)
+    args = {"integration_id": integration_id, "command": "sudo cat /etc/shadow | grep 'root' > /tmp/out"}
+
+    dry = await agent_tools.dispatch(databases, "god_shell", args, enabled=["god_shell"], dry_run=True)
+    assert dry["dry_run"] is True and commands_run == []
+
+    result = await agent_tools.dispatch(
+        databases, "god_shell", args, enabled=["god_shell"], agent_name="bellaco"
+    )
+    assert commands_run == [args["command"]] and result["exit_status"] == 0
+    async with databases.app_session_factory() as session:
+        events = list(await session.scalars(select(Event).where(Event.category == "ai_change")))
+    assert len(events) == 1 and "bellaco" in events[0].message and args["command"] in events[0].message
+    assert SECRET not in json.dumps(result) and SECRET not in events[0].message
+
+
 async def test_http_inspect_tells_the_agent_not_to_retry_an_unreachable_service(databases):
     async with databases.app_session_factory() as session:
         service = Service(name="web", service_type=ServiceType.HTTP, config={"url": "http://127.0.0.1:9/"})

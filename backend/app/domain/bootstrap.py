@@ -188,11 +188,12 @@ def security_agents() -> list[AiAgent]:
     return [
         agent(
             "bellaco",
-            "Health inspector",
+            "Health Inspector (Bellaco)",
             "Finds performance, update and health problems on hosts through their integrations",
             BELLACO_PROMPT,
             [
                 *_INSPECTION_TOOLS,
+                "run_nmap",
                 "get_network_snapshot",
                 "apply_updates",
                 "submit_http_form",
@@ -203,10 +204,17 @@ def security_agents() -> list[AiAgent]:
         ),
         agent(
             "sinverguenza",
-            "Security investigator",
+            "Security Investigator (Sinverguenza)",
             "Investigates security incidents on hosts, read-only; forensics and VirusTotal lookups included",
             SINVERGUENZA_PROMPT,
-            [*_INSPECTION_TOOLS, "http_inspect", "submit_http_form", "record_finding", "virustotal_lookup"],
+            [
+                *_INSPECTION_TOOLS,
+                "run_nmap",
+                "http_inspect",
+                "submit_http_form",
+                "record_finding",
+                "virustotal_lookup",
+            ],
             45,  # a real investigation (list targets, http_inspect, ssh_readonly, file reads) ran past 25
         ),
     ]

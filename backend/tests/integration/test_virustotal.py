@@ -103,6 +103,12 @@ async def test_hash_lookup_sends_the_key_and_summarizes(databases):
     assert len(events) == 1 and SHA not in events[0].message
 
 
+def test_a_widely_seen_file_keeps_only_ten_names():
+    # A known file such as the EICAR test file comes back with 100 names, mostly numbered copies.
+    summary = virustotal_tool.summarize("file_hash", {"names": [f"eicar.com-{i}" for i in range(100)]})
+    assert summary["names"] == [f"eicar.com-{i}" for i in range(10)]
+
+
 async def test_results_are_cached(databases):
     await _configure(databases)
     await _lookup(databases, "file_hash", SHA)

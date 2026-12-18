@@ -4,12 +4,13 @@ What changed in each release, in short. The newest is first.
 
 ## [1.8.4] - 2026-12-18
 
-- The Master Discoverer scans all hosts in one step and saves every service it identifies, so a run no longer stops halfway on a 25-host network with a local model.
-- With nmap installed, web pages keep their page title as the name (for example "Omada", not "Apache Tomcat"), and "tcpwrapped" ports are no longer saved as services.
-- DNS over TLS (port 853) is saved as a plain TCP service, so its check no longer reports it as down.
-- Fixed: scanning a Windows PC with Remote Desktop failed with an SSL error.
-- Fixed: the same address range could be added twice, so every scan ran twice.
-- Fixed: the wizard's Scan now button could be clicked again while a scan was starting.
+- New: the god tool. An agent can run any command on a host over SSH or WinRM, with no guardrails and no approval step. No agent has it: you turn it on by hand, and that agent is marked "god tool on". Every call is logged.
+- Overview's AI tile shows what each agent is doing right now, a summary of the last run with token counts, approval and limit settings, and whether nmap is installed.
+- With nmap installed, the Health Inspector (Bellaco) and Security Investigator (Sinverguenza) read versions and open ports from outside on hosts they cannot log in to.
+- The Master Discoverer scans all hosts in one step and saves every service it identifies, so a run no longer stops halfway on a larger network with a local model. With nmap, web pages keep their page title as the name.
+- The agents' How it works page introduces the four agents and what each may change.
+- Fixed: scanning a Windows PC with Remote Desktop failed with an SSL error; the same address range could be added twice; DNS over TLS was checked as plain DNS.
+- Fixed: VirusTotal lookups of file hashes failed on the first try with some models, and returned long name lists.
 
 ## [1.8.3] - 2026-12-17
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useAgents, useAiRun, useAiRuns, useMessages, useToolUsage } from '../../api/aiMode'
+import { agentLabel, useAgents, useAiRun, useAiRuns, useMessages, useToolUsage } from '../../api/aiMode'
 import { Card } from '../../components/Card'
 import { PageHeader } from '../../components/PageHeader'
 import { explainMessage, messageText, topicMatches } from '../../lib/bus'
@@ -11,6 +11,14 @@ const LOOP = [
   { title: '2. Decide', body: 'It picks the next move: call a tool such as nmap, or stop and write an answer. It is guessing the most useful next step, like an engineer would.' },
   { title: '3. Act', body: 'The harness checks the request against the guardrails, runs the real command, and captures the output.' },
   { title: '4. Learn', body: 'The output goes back to the model as a new message. It reads it, and the loop repeats until it is done or hits its loop limit.' },
+]
+
+/** The stock team, as seeded on a new installation. Each card is one agent with its own prompt and tools. */
+const TEAM = [
+  { title: 'Master Discoverer', name: 'discoverer', body: 'Looks at each host from the outside. One scan_host call finds the open ports on every target, names the service behind each, and saves it. It hands anything suspicious to the Security Investigator.', changes: 'Never changes a host.' },
+  { title: 'Health Inspector (Bellaco)', name: 'bellaco', body: 'Logs in to each host and checks its health: operating system and patch level, pending updates, full disks, failed services, pending reboots. It recommends a fix for each problem.', changes: 'May install updates, and only after you approve each call.' },
+  { title: 'Security Investigator (Sinverguenza)', name: 'sinverguenza', body: 'Logs in to each host and looks for signs of an attack: unknown logins, odd processes, changed accounts or SSH keys, cleared logs, unknown files. It hashes suspicious files and checks them with VirusTotal when a key is saved.', changes: 'Read-only: never changes a host.' },
+  { title: 'Reporter', name: 'reporter', body: 'Waits until the run ends, then writes one report per network from what the others found, with a short analysis.', changes: 'Never changes a host.' },
 ]
 
 /** What the harness adds to the model, and where to see each part in the app. */
@@ -26,9 +34,9 @@ const HARNESS = [
 /** In the order a call really meets them: see orchestrator._run_tool and tool_pipeline.trace_call. */
 const TOOL_GATES = [
   { title: 'Does this agent hold the tool?', body: 'The model is only offered the tools enabled for that agent. Asking for any other name is refused, however it is worded.' },
-  { title: 'May the agent change hosts?', body: 'apply_updates, which installs updates, needs "May change hosts" on the agent, whatever the model asks. Web requests (submit_http_form) are not covered by this step, although some can change a device.' },
+  { title: 'May the agent change hosts?', body: 'apply_updates, which installs updates, and god_shell, the god tool that runs any command, need "May change hosts" on the agent, whatever the model asks. Web requests (submit_http_form) are not covered by this step, although some can change a device.' },
   { title: 'Does a human approve it?', body: 'Installing updates always waits for a person. Other tools, web requests included, wait only if the agent is set to ask before tool calls. The run pauses until you answer.' },
-  { title: 'Do your guardrails allow the arguments?', body: 'Your regular-expression rules look at every argument value, including list items such as nmap flags. A rule covers custom and host-inspection tools by default, or every tool if you set it to.' },
+  { title: 'Do your guardrails allow the arguments?', body: 'Your regular-expression rules look at every argument value, including list items such as nmap flags. A rule covers custom and host-inspection tools by default, or every tool if you set it to. The god tool (god_shell) skips them: you turned it on to run anything.' },
   { title: 'Is the internet allowed?', body: 'Web tools stop at the administrator\'s kill switch, which no agent can change.' },
   { title: 'Do the tool\'s own checks pass?', body: 'This is where most refusals happen: the target must be inside a configured network, nmap flags must be on an allowlist, an SSH command must be read-only, a URL must be public. Each tool has its own.' },
   { title: 'Run, then trim', body: 'Only now does anything run, as a program on the Banana host, inside the Banana process, over the network, or on the target machine. The output is cut to a fixed size and handed back to the model as a new message.' },
@@ -150,14 +158,30 @@ export function AiLearnPage() {
       <p className="mt-2 max-w-3xl text-sm text-fg-muted">
         With several agents the question is how they cooperate. The simplest answer, one agent calling another
         directly, makes every agent depend on every other. Publish/subscribe removes that: a publisher only names a
-        topic, and the bus delivers to whoever subscribed. In this app the flow is:
+        topic, and the bus delivers to whoever subscribed. Banana starts with four agents:
+      </p>
+      <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        {TEAM.map((a) => (
+          <Card key={a.name} className="p-4">
+            <div className="text-sm font-semibold text-fg">{a.title}</div>
+            <div className="font-mono text-xs text-fg-muted">{a.name}</div>
+            <p className="mt-2 text-sm text-fg-muted">{a.body}</p>
+            <p className="mt-2 text-xs text-fg-muted">{a.changes}</p>
+          </Card>
+        ))}
+      </div>
+      <p className="mt-3 max-w-3xl text-sm text-fg-muted">
+        The two inspectors look inside hosts, so they need a login: an{' '}
+        <Link className="text-accent-strong hover:underline" to="/integrations">integration</Link> or a stored credential
+        for the host. Without one they can only report that they could not check it. In a run the flow is:
       </p>
       <ol className="mt-3 max-w-3xl list-decimal pl-5 text-sm text-fg-muted">
         <li>You start a run. If you did not give explicit targets, they come from devices on a configured network, skipping any marked <Link className="text-accent-strong hover:underline" to="/devices">Inactive</Link> (down for more than a few days). The app publishes a <span className="font-mono">task.discoverer</span> message with the targets.</li>
         <li>The <span className="font-mono">discoverer</span> is subscribed to that topic, so it receives the message and runs its loop: one <span className="font-mono">scan_host</span> call for all its targets (nmap when it is installed, Banana's own probes otherwise), which saves every service it identifies. It calls <span className="font-mono">record_service</span> only to correct a service or add one the scan could not name; each of those is announced on <span className="font-mono">discovery.service.found</span> automatically.</li>
-        <li>If a service looks suspicious, the discoverer publishes <span className="font-mono">task.sinverguenza</span>, and the Security investigator, subscribed to that topic, looks at that host and port.</li>
-        <li>The discoverer's final answer is published on <span className="font-mono">result.discoverer</span>. The Health inspector and the Security investigator subscribe to it, so they start their own checks of every host.</li>
-        <li>When every message is acknowledged and nothing is waiting for you, the run ends and Banana writes the report.</li>
+        <li>If a service looks suspicious, the discoverer publishes <span className="font-mono">task.sinverguenza</span>, and the Security Investigator (Sinverguenza), subscribed to that topic, looks at that host and port.</li>
+        <li>The discoverer's final answer is published on <span className="font-mono">result.discoverer</span>. The Health Inspector (Bellaco) and the Security Investigator (Sinverguenza) subscribe to it, so both start a full check of every host, even when nothing looked wrong.</li>
+        <li>Both inspectors publish what they found on <span className="font-mono">result.bellaco</span> and <span className="font-mono">result.sinverguenza</span>.</li>
+        <li>When every message is acknowledged and nothing is waiting for you, the run ends and the Reporter writes the report.</li>
       </ol>
       <p className="mt-3 max-w-3xl text-sm text-fg-muted">
         Every subscribed agent's loop is already running, idle, waiting on its own queue - steps 3 and 4 above can
@@ -210,7 +234,7 @@ export function AiLearnPage() {
             <tbody>
               {agents.data.map((a) => (
                 <tr key={a.id} className="border-t border-line">
-                  <td className="py-1.5 font-mono">{a.name}</td>
+                  <td className="py-1.5">{agentLabel(a)} <span className="font-mono text-xs text-fg-muted">{a.name}</span></td>
                   <td className="py-1.5 font-mono text-xs">{a.subscribes.join(', ') || '-'}</td>
                   <td className="py-1.5 font-mono text-xs">{a.publishes.join(', ') || '-'}</td>
                 </tr>

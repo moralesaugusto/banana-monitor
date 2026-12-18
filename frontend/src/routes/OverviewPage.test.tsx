@@ -80,6 +80,8 @@ function mockDashboard() {
     http.get('/api/overview/health-trend', () => HttpResponse.json({ buckets: [] })),
     http.get('/api/devices', () => HttpResponse.json([device])),
     http.get('/api/services', () => HttpResponse.json([service])),
+    http.get('/api/ai-mode/agents', () => HttpResponse.json([])),
+    http.get('/api/system/internet-access', () => HttpResponse.json({ blocked: false, agents: [] })),
   )
 }
 
@@ -194,9 +196,9 @@ describe('OverviewPage', () => {
   it.each([
     [{ enabled: false }, {}, 'Off', /switched off/],
     [{ enabled: true }, {}, 'No run yet', /have not run yet/],
-    [{ enabled: true }, { run: { id: 2, paused: false }, agents: [{ state: 'working' }, { state: 'waiting' }] }, 'Running', /1 agent working/],
-    [{ enabled: true }, { last_run: { status: 'error', error: 'Model server unreachable' } }, 'Last run failed', /Model server unreachable/],
-    [{ enabled: true }, { last_run: { status: 'done', started_at: '2026-12-17T10:00:00Z', finished_at: '2026-12-17T10:20:00Z' } }, 'Healthy', /last run finished/],
+    [{ enabled: true }, { run: { id: 2, paused: false }, agents: [{ name: 'discoverer', state: 'working' }, { name: 'reporter', state: 'waiting' }] }, 'Running', /1 agent working/],
+    [{ enabled: true }, { last_run: { id: 3, targets: [], dry_run: false, services_recorded: 0, prompt_tokens: 0, completion_tokens: 0, report_id: null, status: 'error', error: 'Model server unreachable' } }, 'Last run failed', /Model server unreachable/],
+    [{ enabled: true }, { last_run: { id: 3, targets: [], dry_run: false, services_recorded: 0, prompt_tokens: 0, completion_tokens: 0, report_id: null, status: 'done', started_at: '2026-12-17T10:00:00Z', finished_at: '2026-12-17T10:20:00Z' } }, 'Healthy', /last run finished/],
   ])('shows the AI agents tile below the network overview: %o %o', async (settings, status, label, detail) => {
     mockDashboard()
     server.use(
@@ -220,5 +222,62 @@ describe('OverviewPage', () => {
       expect(screen.getByText('On, 1 hour between runs')).toBeInTheDocument()
       expect(screen.getByText('qwen')).toBeInTheDocument()
     }
+  })
+
+  it('shows each agent at work, the last run, and the approval and limit settings', async () => {
+    mockDashboard()
+    server.use(
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ enabled: true, llm_provider: 'ollama', llm_model: 'qwen' })),
+      http.get('/api/ai-mode/agents', () =>
+        HttpResponse.json([
+          { id: 1, name: 'bellaco', display_name: 'Health Inspector (Bellaco)', enabled: true, require_approval: 'tools', enabled_tools: [] },
+          { id: 2, name: 'discoverer', display_name: 'Master Discoverer', enabled: true, require_approval: 'none', enabled_tools: ['god_shell'] },
+        ]),
+      ),
+      http.get('/api/system/internet-access', () => HttpResponse.json({ blocked: true, agents: ['sinverguenza'] })),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({
+          ai_enabled: true,
+          run: { id: 9, paused: false },
+          last_run: {
+            id: 8, status: 'done', dry_run: false, targets: ['10.0.0.1', '10.0.0.2'], services_recorded: 61,
+            started_at: '2026-12-17T10:00:00Z', finished_at: '2026-12-17T10:03:42Z',
+            prompt_tokens: 250_400, completion_tokens: 12_100, report_id: 5,
+          },
+          agents: [
+            { name: 'discoverer', display_name: 'Master Discoverer', state: 'working', activity: 'llm' },
+            { name: 'bellaco', display_name: 'Health Inspector (Bellaco)', state: 'working', activity: 'held' },
+            { name: 'reporter', display_name: null, state: 'waiting', activity: null },
+          ],
+          schedule: { schedule_enabled: false, schedule_interval_seconds: 3600, next_run_at: null, max_run_minutes: 30 },
+        }),
+      ),
+    )
+    renderPage()
+    expect(await screen.findByText('Waiting for the model')).toBeInTheDocument()
+    expect(screen.getByText('Waiting for your approval')).toBeInTheDocument()
+    expect(screen.getByText('reporter')).toBeInTheDocument()
+    expect(screen.getByText('Idle')).toBeInTheDocument()
+    expect(screen.getAllByText('god tool on')).toHaveLength(1) // only the discoverer holds god_shell
+    expect(screen.getByText(/2 hosts, 61 services saved in 3m 42s/)).toBeInTheDocument()
+    expect(screen.getByText('250k tokens in / 12k out')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Report ›' })).toHaveAttribute('href', '/reports?report=5')
+    expect(await screen.findByText('Health Inspector (Bellaco) asks you first')).toBeInTheDocument()
+    expect(await screen.findByText('30 min per run, internet blocked')).toBeInTheDocument()
+    expect(await screen.findByText(/Not installed:/)).toBeInTheDocument()
+    expect(screen.getByText('sudo apt install nmap')).toBeInTheDocument()
+  })
+
+  it('says when nmap is installed', async () => {
+    mockDashboard()
+    server.use(
+      http.get('/api/ai-mode/settings', () => HttpResponse.json({ enabled: true, llm_provider: 'ollama', llm_model: 'qwen' })),
+      http.get('/api/system/discovery-settings', () => HttpResponse.json({ setup_dismissed: true, nmap_installed: true })),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({ ai_enabled: true, run: null, last_run: null, agents: [], schedule: { schedule_enabled: false, max_run_minutes: 30 } }),
+      ),
+    )
+    renderPage()
+    expect(await screen.findByText('Installed: services get exact names and versions')).toBeInTheDocument()
   })
 })

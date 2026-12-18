@@ -169,7 +169,7 @@ describe('AgentEditPage', () => {
     expect(screen.getByText('Host inspection')).toBeInTheDocument()
     expect(screen.getByText('Run ONE read-only command on a Linux host.')).toBeInTheDocument()
     expect(screen.getByText('internet')).toBeInTheDocument()
-    expect(screen.getByText('changes hosts')).toBeInTheDocument()
+    expect(screen.getAllByText('changes hosts')).toHaveLength(2) // apply_updates and god_shell
   })
 
   it('passes the picked provider to Load models, not just the base URL', async () => {
@@ -381,6 +381,22 @@ describe('AgentEditPage', () => {
     confirm.mockReturnValue(true)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(await screen.findByText('DETAIL')).toBeInTheDocument()
+  })
+
+  it('asks before turning on the god tool', async () => {
+    agentsApi([agent(1, 'bellaco')])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderAt('/ai/agents/bellaco/edit')
+
+    const box = await screen.findByRole('checkbox', { name: /^god_shell/ })
+    await user.click(box)
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/any command on every host/))
+    expect(box).not.toBeChecked()
+    confirm.mockReturnValue(true)
+    await user.click(box)
+    expect(box).toBeChecked()
+    confirm.mockRestore()
   })
 
   it('shows the server message when saving is refused', async () => {

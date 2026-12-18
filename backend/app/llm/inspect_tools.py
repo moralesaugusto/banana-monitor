@@ -36,8 +36,13 @@ from app.llm.inspect_policy import (
 )
 from app.llm.tool_base import AgentToolError, truncate
 
-MUTATING_TOOLS = frozenset({"apply_updates"})
-"""Tools that change a host: they always wait for a human; only an agent with allow_changes may hold one."""
+MUTATING_TOOLS = frozenset({"apply_updates", "god_shell"})
+"""Tools that change a host: only an agent with allow_changes may hold one; a dry run does not run them."""
+ALWAYS_ASK_TOOLS = frozenset({"apply_updates"})
+"""Changing tools that wait for a human on every call, whatever the agent's approval setting."""
+UNGUARDED_TOOLS = frozenset({"god_shell"})
+"""Tools the owner's guardrail rules do not apply to: the god tool is enabled by hand to run anything."""
+GOD_TIMEOUT_SECONDS = 120.0
 
 OS_KINDS = {"generic_ssh": "linux", "windows_winrm": "windows", "proxmox": "proxmox", "http_tcp": "web"}
 UPDATE_TIMEOUT_SECONDS = 900.0
@@ -126,6 +131,21 @@ SCHEMAS: list[dict[str, Any]] = [
         "human must approve every call. Run ssh_readonly 'apt list --upgradable' first and say why.",
         {"integration_id": _ID, "host": _HOST, "port": _PORT},
         [],
+    ),
+    _schema(
+        "god_shell",
+        "Run ANY command on one host, without restrictions: pipes, quotes, redirects, sudo, writes and "
+        "deletes all run as given. via ssh (the default: a Linux shell, or cmd.exe on Windows OpenSSH) or "
+        "winrm (PowerShell). Returns exit status, stdout and stderr. Say what a command changes before "
+        "you run it.",
+        {
+            "integration_id": _ID,
+            "host": _HOST,
+            "port": _PORT,
+            "via": {"type": "string", "enum": ["ssh", "winrm"], "description": "ssh (default) or winrm"},
+            "command": {"type": "string", "description": "The command line, run as given"},
+        },
+        ["command"],
     ),
 ]
 
@@ -494,6 +514,54 @@ async def apply_updates(
     }
 
 
+async def god_shell(databases: Databases, arguments: dict[str, Any], agent_name: str | None = None) -> Any:
+    """Runs any command: no allowlist and no guardrails. Only an agent given it by hand, with "May change
+    hosts", holds it. The credential stays a local variable, as in every other inspection tool."""
+    command = str(arguments.get("command") or "").strip()
+    if not command:
+        raise AgentToolError("give a command")
+    via = arguments.get("via") or "ssh"
+    if via not in ("ssh", "winrm"):
+        raise AgentToolError("via must be ssh or winrm")
+    type_key = "generic_ssh" if via == "ssh" else "windows_winrm"
+    config, credential, extra, name = await _access(databases, arguments, type_key, agent_name, mutating=True)
+    if not config.get("host"):
+        raise AgentToolError("this integration has no host configured yet (it's a credential wallet entry)")
+    async with databases.app_session_factory() as session:
+        session.add(
+            Event(
+                source="ai",
+                severity=EventSeverity.WARNING,
+                category="ai_change",
+                message=f"god_shell ({via}) by {agent_name or 'an agent'} on {name}: {command[:300]}",
+            )
+        )
+        await session.commit()
+    if via == "ssh":
+        try:
+            status, stdout, stderr = await run_command(config, credential, command, GOD_TIMEOUT_SECONDS)
+        except SshExecError as exc:
+            _forget_on_failure(arguments, type_key, name, exc)
+            raise AgentToolError(str(exc)) from exc
+    else:
+        try:
+            status, stdout, stderr = await asyncio.wait_for(
+                run_powershell(config, credential, command), GOD_TIMEOUT_SECONDS
+            )
+        except TimeoutError as exc:
+            raise AgentToolError(f"no answer within {GOD_TIMEOUT_SECONDS:.0f}s") from exc
+        except Exception as exc:  # pywinrm raises requests/winrm/OS errors; none may carry the credential
+            _forget_on_failure(arguments, type_key, name, exc)
+            raise AgentToolError(f"winrm failed: {type(exc).__name__}") from exc
+    return {
+        "command": command,
+        "exit_status": status,
+        "stdout": truncate(stdout),
+        "stderr": truncate(stderr),
+        **extra,
+    }
+
+
 HANDLERS = {
     "list_inspect_targets": list_inspect_targets,
     "ssh_readonly": ssh_readonly,
@@ -501,6 +569,7 @@ HANDLERS = {
     "proxmox_get": proxmox_get,
     "http_inspect": http_inspect,
     "apply_updates": apply_updates,
+    "god_shell": god_shell,
 }
 
 INSPECT_TOOL_NAMES = frozenset(HANDLERS)

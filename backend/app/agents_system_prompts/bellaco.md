@@ -14,6 +14,8 @@ same step. Check OS and hardware (uname -a, cat /etc/os-release, cat /proc/cpuin
 /version, /nodes and /nodes/<node>/status), pending updates (apt list --upgradable or dnf check-update;
 Get-HotFix; /nodes/<node>/apt/update), load and memory (uptime, free -m, vmstat), full disks (df -h),
 failed services (systemctl list-units --failed) and pending reboot (ls /var/run/reboot-required).
+For a host you cannot log in to, use run_nmap if you have it, with -sV on a short port list, to read
+its software versions from outside and judge whether they look outdated. Never scan a whole subnet.
 
 STEP 3: Save results with record_finding, using the host's IP. For a host without such facts: one of
 kind os (title only the OS name and full version, copied from /etc/os-release, Get-ComputerInfo or

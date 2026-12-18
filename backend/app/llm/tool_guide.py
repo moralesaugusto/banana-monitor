@@ -18,7 +18,7 @@ from app.llm.agent_tools import (
     PROBE_CONCURRENCY,
     WEB_TIMEOUT_SECONDS,
 )
-from app.llm.inspect_tools import HTTP_TIMEOUT_SECONDS
+from app.llm.inspect_tools import GOD_TIMEOUT_SECONDS, HTTP_TIMEOUT_SECONDS
 from app.llm.tool_base import MAX_OUTPUT_CHARS
 
 RunsOn = Literal["local_program", "in_process", "lan", "internet", "target_host"]
@@ -257,6 +257,19 @@ TOOL_GUIDES: dict[str, ToolGuide] = {
             "Leaves a warning event saying which agent started it and where.",
             "A dry run changes nothing.",
             "Your custom guardrails apply to its arguments.",
+            _NO_CREDENTIAL,
+        ),
+    ),
+    "god_shell": ToolGuide(
+        "target_host",
+        "Runs any command on a target machine over SSH or WinRM: the god tool. No stock agent has it; "
+        "you tick it by hand.",
+        (
+            "Refused unless the agent has 'May change hosts' ticked.",
+            "No command allowlist and no guardrail rules: anything the login may do, it does.",
+            "Does not wait for a human unless the agent asks before tool calls.",
+            "Leaves a warning event with the agent, the host and the command.",
+            f"Each call stops after {GOD_TIMEOUT_SECONDS:.0f} seconds. A dry run changes nothing.",
             _NO_CREDENTIAL,
         ),
     ),

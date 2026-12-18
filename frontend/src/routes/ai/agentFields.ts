@@ -179,7 +179,7 @@ export const TOOL_GROUPS: { id: ToolGroup; label: string; members: string[] }[] 
   {
     id: 'inspection',
     label: 'Host inspection',
-    members: ['list_inspect_targets', 'ssh_readonly', 'winrm_readonly', 'proxmox_get', 'http_inspect', 'apply_updates'],
+    members: ['list_inspect_targets', 'ssh_readonly', 'winrm_readonly', 'proxmox_get', 'http_inspect', 'apply_updates', 'god_shell'],
   },
   {
     id: 'team',

@@ -39,6 +39,7 @@ export const status = (agents: { name: string; state: string }[]) => ({
 export const TOOLS = [
   { name: 'ssh_readonly', description: 'Run ONE read-only command on a Linux host. More text.', parameters: {}, enabled: false },
   { name: 'apply_updates', description: 'Install pending package updates. A human approves.', parameters: {}, enabled: false },
+  { name: 'god_shell', description: 'Run ANY command on one host, without restrictions.', parameters: {}, enabled: false },
   { name: 'web_search', description: 'Search the internet.', parameters: {}, enabled: false },
   { name: 'publish_message', description: 'Publish a message to a topic.', parameters: {}, enabled: false },
   { name: 'remember', description: 'Save a short note for your own future runs.', parameters: {}, enabled: false },

@@ -38,15 +38,15 @@ SCHEMA: dict[str, Any] = {
     "function": {
         "name": "virustotal_lookup",
         "description": (
-            "Ask VirusTotal about a file hash (md5, sha1, sha256), a PUBLIC IP address or a PUBLIC "
-            "domain, e.g. "
-            "to check an indicator you found. Sends only that value to the internet. Private addresses and "
+            "Ask VirusTotal about a file hash, a PUBLIC IP address or a PUBLIC domain, e.g. to check an "
+            "indicator you found. For an md5, sha1 or sha256 hash the kind is file_hash. Sends only that "
+            "value to the internet. Private addresses and "
             "internal names are refused. Rate limited."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": list(_PATHS)},
+                "kind": {"type": "string", "enum": list(_PATHS), "description": "file_hash, ip or domain"},
                 "value": {"type": "string"},
             },
             "required": ["kind", "value"],
@@ -102,6 +102,9 @@ def check_value(kind: str, value: str) -> str:
     raise AgentToolError(f"kind must be one of: {', '.join(_PATHS)}")
 
 
+MAX_NAMES = 10
+
+
 def summarize(kind: str, attributes: dict[str, Any]) -> dict[str, Any]:
     keep = {
         "file_hash": ("meaningful_name", "type_description", "size", "first_submission_date", "names"),
@@ -109,6 +112,8 @@ def summarize(kind: str, attributes: dict[str, Any]) -> dict[str, Any]:
         "domain": ("registrar", "creation_date", "categories", "tld"),
     }[kind]
     summary = {k: attributes[k] for k in keep if k in attributes}
+    if "names" in summary:
+        summary["names"] = summary["names"][:MAX_NAMES]  # a known file has up to 100, mostly copies
     summary["analysis"] = attributes.get("last_analysis_stats", {})
     summary["reputation"] = attributes.get("reputation")
     summary["last_analysis_date"] = attributes.get("last_analysis_date")

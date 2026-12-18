@@ -1,12 +1,13 @@
 import { Link } from 'react-router-dom'
-import { useAiModeSettings, useAiStatus } from '../api/aiMode'
+import { type AgentActivity, type AgentStateName, type AiRunSummary, agentLabel, useAgents, useAiModeSettings, useAiStatus } from '../api/aiMode'
 import { useDevices } from '../api/devices'
 import { type Attention, type HealthBucket, type StatusCounts, useHealthTrend, useOverview } from '../api/overview'
 import { useServices } from '../api/services'
-import { useDiscoverySettings, useUpdateDiscoverySettings } from '../api/system'
+import { useDiscoverySettings, useInternetAccess, useUpdateDiscoverySettings } from '../api/system'
 import { AlertStateBadge } from '../components/AlertStateBadge'
 import { Badge, type BadgeTone } from '../components/Badge'
 import { Card } from '../components/Card'
+import { GodToolBadge } from '../components/GodToolBadge'
 import { HealthGauge, HealthRadar } from '../components/HealthGauge'
 import {
   AlertsIcon,
@@ -17,7 +18,7 @@ import {
 import { PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
 import { SummaryTile } from '../components/SummaryTile'
-import { formatPause } from '../lib/format'
+import { formatDuration, formatPause } from '../lib/format'
 import { useDoneSteps } from '../lib/setupSteps'
 
 type Overview = NonNullable<ReturnType<typeof useOverview>['data']>
@@ -134,14 +135,60 @@ function SetupOffer() {
   )
 }
 
+const AGENT_ACTIVITY: Record<Exclude<AgentActivity, null>, string> = {
+  llm: 'Waiting for the model',
+  tool: 'Running a tool',
+  held: 'Waiting for your approval',
+}
+
+const AGENT_STATE: Record<AgentStateName, string> = {
+  working: 'Working',
+  waiting: 'Idle',
+  paused: 'Paused',
+  scheduled: 'Ready',
+  stopped: 'Stopped',
+  disabled: 'Off',
+}
+
+/** "250k" for token counts, so the line stays short. */
+function thousands(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+}
+
+/** One line on what the last finished run did, linking to its report, or to its trace when it failed. */
+function LastRunLine({ run }: { run: AiRunSummary }) {
+  const minutes = run.finished_at ? ` in ${formatDuration(Date.parse(run.finished_at) - Date.parse(run.started_at))}` : ''
+  const saved = run.dry_run ? 'dry run, nothing saved' : `${run.services_recorded} ${run.services_recorded === 1 ? 'service' : 'services'} saved`
+  const [to, label] =
+    run.status !== 'error' && run.report_id ? [`/reports?report=${run.report_id}`, 'Report'] : [`/ai/runs/${run.id}`, 'Trace']
+  return (
+    <p className="mt-3 text-sm">
+      <span className="text-fg-muted">Last run: </span>
+      {run.targets.length} {run.targets.length === 1 ? 'host' : 'hosts'}, {saved}{minutes},{' '}
+      <span title="Tokens the model read and wrote. Each call re-reads the whole conversation, so far more go in than come out.">
+        {thousands(run.prompt_tokens)} tokens in / {thousands(run.completion_tokens)} out
+      </span>
+      .{' '}
+      <Link to={to} className="whitespace-nowrap text-accent-strong hover:underline">
+        {label} ›
+      </Link>
+    </p>
+  )
+}
+
 /** What waits for a human, each with the one button that deals with it. Hidden when nothing does. */
 /** The agents' settings and how their runs are going, from the same status the AI Workflow page polls. */
 function AiTile() {
   const { data: settings } = useAiModeSettings()
   const { data: status } = useAiStatus()
+  const { list: agents } = useAgents()
+  const { data: internet } = useInternetAccess()
+  const { data: discovery } = useDiscoverySettings()
   if (!settings || !status) return null
 
   const { run, last_run: last, schedule } = status
+  const godAgents = new Set((agents.data ?? []).filter((a) => a.enabled_tools.includes('god_shell')).map((a) => a.name))
+  const askFirst = (agents.data ?? []).filter((a) => a.enabled && a.require_approval !== 'none').map(agentLabel)
   const working = status.agents.filter((a) => a.state === 'working').length
   const [tone, label, detail]: [BadgeTone, string, string] = !settings.enabled
     ? ['neutral', 'Off', 'The AI agents are switched off. Monitoring and alerts work without them.']
@@ -176,8 +223,52 @@ function AiTile() {
               <dd>{new Date(schedule.next_run_at).toLocaleString()}</dd>
             </>
           )}
+          <dt className="text-fg-muted">Approval</dt>
+          <dd>
+            <Link to="/ai/agents" className="hover:text-accent-strong">
+              {askFirst.length > 0 ? `${askFirst.join(', ')} ${askFirst.length === 1 ? 'asks' : 'ask'} you first` : 'Only to install updates'}
+            </Link>
+          </dd>
+          {discovery && (
+            <>
+              <dt className="text-fg-muted">nmap</dt>
+              <dd title="In a test of 25 hosts nmap named 75 services instead of 61, with exact versions; the scan took about 3.5 minutes instead of 1.">
+                {discovery.nmap_installed ? (
+                  'Installed: services get exact names and versions'
+                ) : (
+                  <>
+                    Not installed: <span className="font-mono text-xs">sudo apt install nmap</span> names more services and
+                    their versions (scans take longer)
+                  </>
+                )}
+              </dd>
+            </>
+          )}
+          <dt className="text-fg-muted">Limits</dt>
+          <dd>
+            <Link to="/ai/config#internet" className="hover:text-accent-strong">
+              {schedule.max_run_minutes} min per run, internet{' '}
+              {!internet || internet.agents.length === 0 ? 'not used' : internet.blocked ? 'blocked' : 'allowed'}
+            </Link>
+          </dd>
         </dl>
       )}
+      {settings.enabled && status.agents.length > 0 && (
+        <ul className="mt-3 divide-y divide-line border-y border-line text-sm">
+          {status.agents.map((a) => (
+            <li key={a.name} className="flex items-center justify-between gap-3 py-1">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">{agentLabel(a)}</span>
+                {godAgents.has(a.name) && <GodToolBadge />}
+              </span>
+              <span className={`shrink-0 text-xs ${a.state === 'working' ? 'font-medium text-emerald-600' : 'text-fg-muted'}`}>
+                {a.state === 'working' && a.activity ? AGENT_ACTIVITY[a.activity] : AGENT_STATE[a.state]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {settings.enabled && last && last.status !== 'running' && <LastRunLine run={last} />}
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <Link to="/ai/workflow" className="text-fg-muted hover:text-accent-strong">
           Workflow ›

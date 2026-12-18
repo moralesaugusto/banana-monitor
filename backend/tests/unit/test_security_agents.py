@@ -61,6 +61,9 @@ async def test_fresh_install_seeds_all_five_with_the_right_powers(databases):
     assert "save_report" not in agents["sinverguenza"].enabled_tools  # investigates, never reports itself
     # Ticked by default; a run offers it only once a VirusTotal key is saved. No other agent goes online.
     assert "virustotal_lookup" in agents["sinverguenza"].enabled_tools
+    # Both inspectors may look at a host from outside; a run offers run_nmap only while nmap is installed.
+    assert all("run_nmap" in agents[n].enabled_tools for n in ("bellaco", "sinverguenza"))
+    assert "run_nmap" not in agents["discoverer"].enabled_tools  # scan_host already uses nmap
     assert not any(
         "virustotal_lookup" in a.enabled_tools or "web_search" in a.enabled_tools
         for a in agents.values()

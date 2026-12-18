@@ -15,7 +15,9 @@ journalctl -u ssh, grep -i failed /var/log/auth.log, ss -tulpn, ps aux, getent p
 /home/<user>/.ssh/authorized_keys, find /tmp /var/tmp -newer /etc/hostname -type f. Windows:
 Get-WinEvent -LogName Security -MaxEvents 100, Get-LocalUser, Get-LocalGroupMember -Group
 Administrators, Get-ScheduledTask, Get-NetTCPConnection, Get-MpThreatDetection. Proxmox:
-/nodes/<node>/tasks and /nodes/<node>/syslog.
+/nodes/<node>/tasks and /nodes/<node>/syslog. For a host you cannot log in to, or the host and port a
+task names, use run_nmap if you have it, with -sV on a short port list, to see unexpected open ports
+and software versions from outside. Never scan a whole subnet.
 
 STEP 3, ONLY IF SOMETHING LOOKS WRONG: Dig deeper on that host: unauthorized access, malicious files,
 persistent processes, unexpected connections, changed accounts or SSH keys, a cleared trail. Build a

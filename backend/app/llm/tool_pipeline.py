@@ -32,7 +32,7 @@ from app.llm.command_policy import validate_command
 from app.llm.custom_tools import _TARGET_KEYS, check_guardrails, string_values
 from app.llm.guardrail_scope import guardrails_for
 from app.llm.inspect_policy import PolicyError, check_linux, check_proxmox_path, check_windows
-from app.llm.inspect_tools import MUTATING_TOOLS
+from app.llm.inspect_tools import ALWAYS_ASK_TOOLS, MUTATING_TOOLS
 from app.llm.tool_base import AgentToolError
 from app.llm.tool_guide import TOOL_GUIDES
 
@@ -75,7 +75,7 @@ async def trace_call(
         return "pass", f"{agent.name} may change hosts."
 
     async def approval() -> Gate:
-        if name in MUTATING_TOOLS:
+        if name in ALWAYS_ASK_TOOLS:
             return "note", "A human is always asked before this tool runs; the run pauses until they answer."
         if agent is not None and agent.require_approval in ("tools", "both"):
             return "note", f"{agent.name} is set to ask a human before every tool call; the run pauses here."

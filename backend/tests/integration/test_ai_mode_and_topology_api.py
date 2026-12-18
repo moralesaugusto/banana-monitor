@@ -52,6 +52,7 @@ async def test_ai_mode_settings_tools_and_gating(client: AsyncClient) -> None:
         "proxmox_get",
         "http_inspect",
         "apply_updates",
+        "god_shell",
         "submit_http_form",
         "remember",
         "search_knowledge",

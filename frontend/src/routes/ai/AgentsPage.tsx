@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { agentLabel, type Agent, type AgentStateName, useAgents, useAiModeSettings, useAiStatus } from '../../api/aiMode'
 import { Card } from '../../components/Card'
+import { GodToolBadge } from '../../components/GodToolBadge'
 import { PageHeader } from '../../components/PageHeader'
 import { Segmented } from '../../components/Segmented'
 import { AgentDetail } from './AgentDetail'
@@ -30,6 +31,7 @@ function AgentRow({ agent, state, queued, selected }: { agent: Agent; state: Age
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 truncate text-sm font-semibold" title={agent.name}>
           {agentLabel(agent)}
+          {agent.enabled_tools.includes('god_shell') && <GodToolBadge />}
           {!!agent.memory_count && (
             <span
               title={`${agent.memory_count} saved memory note(s)`}

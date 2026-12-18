@@ -42,7 +42,7 @@ import { ModelPicker } from './ModelPicker'
 import { OpenRouterKeyPicker } from './OpenRouterKeyPicker'
 import { VerifyPanel } from './VerifyPanel'
 
-const CHANGING_TOOLS = ['apply_updates']
+const CHANGING_TOOLS = ['apply_updates', 'god_shell']
 
 const CONNECTION_MODE_OPTIONS: { value: ConnectionMode; label: string }[] = [
   { value: 'ollama_default', label: 'Use existing Ollama setting' },
@@ -732,15 +732,24 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                         type="checkbox"
                         className="mt-1"
                         checked={draft.enabled_tools.includes(tool)}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          if (
+                            e.target.checked &&
+                            tool === 'god_shell' &&
+                            !confirm(
+                              'This agent can run any command on every host it can log in to, with no guardrails and no approval. Turn on the god tool?',
+                            )
+                          )
+                            return
                           set(
                             'enabled_tools',
                             e.target.checked ? [...draft.enabled_tools, tool] : draft.enabled_tools.filter((t) => t !== tool),
                           )
-                        }
+                        }}
                       />
                       <span className="min-w-0">
                         <span className="font-mono">{tool}</span>
+                        {tool === 'god_shell' && <span className="ml-2 text-xs font-medium text-red-600 dark:text-red-400">god tool: any command</span>}
                         {isInternetTool(tool) && <span className="ml-2 text-xs font-medium text-red-600 dark:text-red-400">internet</span>}
                         {CHANGING_TOOLS.includes(tool) && (
                           <span className="ml-2 text-xs font-medium text-amber-700 dark:text-amber-300">changes hosts</span>
@@ -837,7 +846,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={draft.allow_changes} onChange={(e) => set('allow_changes', e.target.checked)} />
-              May change hosts (needed for apply_updates; every change still waits for your approval)
+              May change hosts (needed for apply_updates, which waits for your approval, and god_shell, which does not)
             </label>
           </Panel>
 

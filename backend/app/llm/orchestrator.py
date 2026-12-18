@@ -47,11 +47,12 @@ from app.llm.client import LLMRequestError, call_chat_completions
 from app.llm.custom_tools import check_guardrails, run_custom_tool, string_values
 from app.llm.custom_tools import schema_for as custom_schema_for
 from app.llm.guardrail_scope import guardrails_for
-from app.llm.inspect_tools import MUTATING_TOOLS
+from app.llm.inspect_tools import ALWAYS_ASK_TOOLS, MUTATING_TOOLS
 from app.llm.provider import load_api_key
 from app.llm.tool_base import AgentToolError
 from app.llm.usage import record_usage
 from app.logging_setup import get_logger
+from app.prompts import load_prompt
 from app.reports.builder import build_snapshot, snapshot_markdown
 from app.reports.run_report import collect_scopes, run_digest, save_run_reports
 
@@ -69,6 +70,9 @@ INCOMPLETE_SUMMARY = "Stopped at the iteration limit."
 """Published instead of a real answer when an agent's loop runs out before it produces one - a sentinel
 so the reporter (and anyone else reading result.<agent>) can tell a non-answer from a real one, instead
 of treating this short generic string as if it were a real finding about a real host."""
+
+GOD_SHELL_PROMPT = "\n\n" + load_prompt("god_shell")
+"""Appended only while the agent holds god_shell: its stock prompt speaks of read-only tools."""
 
 
 @dataclass
@@ -434,7 +438,7 @@ async def _run_tool(
             raise AgentToolError(f"unknown or disabled tool {name!r}")
         if name in MUTATING_TOOLS and not cfg.allow_changes:
             raise AgentToolError(f"{cfg.name} may not change hosts, so {name!r} is refused")
-        asks_human = cfg.require_approval in ("tools", "both") or name in MUTATING_TOOLS
+        asks_human = cfg.require_approval in ("tools", "both") or name in ALWAYS_ASK_TOOLS
         if asks_human and name != "publish_message":
             arguments = await _ask_human_about_tool(ctx, cfg, env, name, arguments)
         if name not in ctx.custom_tools:  # a custom tool checks its own inside run_custom_tool
@@ -596,6 +600,7 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
         {
             "role": "system",
             "content": (cfg.system_prompt or DEFAULT_SYSTEM_PROMPT)
+            + (GOD_SHELL_PROMPT if "god_shell" in tools else "")
             + _team_context(cfg, ctx.agents)
             + memory,
         },
