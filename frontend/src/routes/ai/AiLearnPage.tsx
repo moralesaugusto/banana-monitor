@@ -61,7 +61,7 @@ const GLOSSARY: [string, string][] = [
   ['Tokens', 'Chunks of text the model reads (in) and writes (out). Each step re-reads the whole conversation, so input tokens grow as a turn goes on.'],
   ['Temperature', 'How adventurous the model is. Low values repeat the most likely choice; higher values explore.'],
   ['Guardrails', 'Rules enforced by the application, outside the model: target limits, flag allowlist, timeouts. The model cannot talk its way past them, and they apply to every agent.'],
-  ['Dry run', 'The agents explore for real but record_service calls are only simulated, so nothing is written.'],
+  ['Dry run', 'The agents explore for real, but scan_host saves nothing and record_service calls are only simulated, so nothing is written.'],
   ['Pub/sub', 'Publish/subscribe: senders and receivers know only topics, never each other. The same model MQTT, NATS and Kafka use, here running inside this process.'],
   ['Broker / bus', 'The component that matches published messages to subscriptions. Here it is a small in-process module (backend/app/llm/bus.py); there is no external server.'],
   ['Correlation id', 'An id copied from message to message so everything that came from one task can be grouped into one conversation.'],
@@ -154,7 +154,7 @@ export function AiLearnPage() {
       </p>
       <ol className="mt-3 max-w-3xl list-decimal pl-5 text-sm text-fg-muted">
         <li>You start a run. If you did not give explicit targets, they come from devices on a configured network, skipping any marked <Link className="text-accent-strong hover:underline" to="/devices">Inactive</Link> (down for more than a few days). The app publishes a <span className="font-mono">task.discoverer</span> message with the targets.</li>
-        <li>The <span className="font-mono">discoverer</span> is subscribed to that topic, so it receives the message and runs its loop: <span className="font-mono">scan_host</span> on each target (nmap when it is installed, Banana's own probes otherwise), then <span className="font-mono">record_service</span> for each service it identified. Each recorded service is announced on <span className="font-mono">discovery.service.found</span> automatically.</li>
+        <li>The <span className="font-mono">discoverer</span> is subscribed to that topic, so it receives the message and runs its loop: one <span className="font-mono">scan_host</span> call for all its targets (nmap when it is installed, Banana's own probes otherwise), which saves every service it identifies. It calls <span className="font-mono">record_service</span> only to correct a service or add one the scan could not name; each of those is announced on <span className="font-mono">discovery.service.found</span> automatically.</li>
         <li>If a service looks suspicious, the discoverer publishes <span className="font-mono">task.sinverguenza</span>, and the Security investigator, subscribed to that topic, looks at that host and port.</li>
         <li>The discoverer's final answer is published on <span className="font-mono">result.discoverer</span>. The Health inspector and the Security investigator subscribe to it, so they start their own checks of every host.</li>
         <li>When every message is acknowledged and nothing is waiting for you, the run ends and Banana writes the report.</li>

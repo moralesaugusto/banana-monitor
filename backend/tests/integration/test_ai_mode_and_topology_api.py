@@ -572,3 +572,23 @@ async def test_run_summaries_list_the_agents_and_tools_that_took_part(client: As
     [summary] = (await client.get("/api/ai-mode/runs")).json()
     assert summary["agents"] == ["bellaco", "discoverer", "reporter"]
     assert summary["tools"] == ["record_service", "run_nmap"]
+
+
+@pytest.mark.asyncio
+async def test_services_recorded_counts_what_scan_host_saved(client: AsyncClient) -> None:
+    async with get_databases().app_session_factory() as session:
+        run = AiRun(settings_snapshot={"entry_agent": "discoverer"})
+        session.add(run)
+        await session.flush()
+        responses = [
+            ("scan_host", {"hosts": [], "saved_services": 5}),
+            ("scan_host", {"error": "not inside"}),
+            ("record_service", {"recorded": True}),
+        ]
+        for idx, (name, response) in enumerate(responses):
+            step = AiRunStep(run_id=run.id, idx=idx, kind="tool", name=name, request={}, response=response)
+            session.add(step)
+        await session.commit()
+
+    [summary] = (await client.get("/api/ai-mode/runs")).json()
+    assert summary["services_recorded"] == 6

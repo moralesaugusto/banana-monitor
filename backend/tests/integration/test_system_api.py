@@ -47,6 +47,25 @@ async def test_scan_all_returns_immediately(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_scan_status_reads_scanning_from_the_click_on(client: AsyncClient, monkeypatch) -> None:
+    # Before any network's own scan has begun (and between two networks), "scan all" is still running.
+    from app.api.routes import system
+
+    release = asyncio.Event()
+
+    async def slow_scan(databases) -> None:
+        await release.wait()
+
+    monkeypatch.setattr(system, "run_discovery_for_all_networks", slow_scan)
+    assert (await client.post("/api/system/scan-all")).json() == {"status": "scan started"}
+    assert (await client.get("/api/system/scan-status")).json()["scanning"] is True
+    assert (await client.post("/api/system/scan-all")).json() == {"status": "already scanning"}
+    release.set()
+    await asyncio.sleep(0.01)
+    assert (await client.get("/api/system/scan-status")).json()["scanning"] is False
+
+
+@pytest.mark.asyncio
 async def test_discovered_services_are_unmanaged_and_filterable(client: AsyncClient) -> None:
     databases = get_databases()
     device_id = await DiscoveryService(databases).record_device_observation(

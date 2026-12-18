@@ -203,5 +203,6 @@ def service_type_for(info: dict[str, str], port: int) -> str:
     if name.startswith("http"):
         return "https" if info.get("tunnel") == "ssl" or name == "https" else "http"
     if name == "domain":
-        return "dns"
+        # DNS over TLS (853) does not answer the plain query a dns check sends.
+        return "tcp" if info.get("tunnel") == "ssl" else "dns"
     return "tcp"

@@ -206,6 +206,13 @@ async def _summaries(session: AppSession, runs: list[AiRun]) -> list[AiRunSummar
         .group_by(AiRunStep.run_id)
     )
     recorded: dict[int, int] = {run_id: count for run_id, count in recorded_rows.all()}
+    scanned_rows = await session.execute(
+        select(AiRunStep.run_id, func.sum(AiRunStep.response["saved_services"].as_integer()))
+        .where(AiRunStep.run_id.in_(ids), AiRunStep.kind == "tool", AiRunStep.name == "scan_host")
+        .group_by(AiRunStep.run_id)
+    )
+    for run_id, saved in scanned_rows.all():
+        recorded[run_id] = recorded.get(run_id, 0) + int(saved or 0)
     agents: dict[int, set[str]] = {}
     tools: dict[int, set[str]] = {}
     name_rows = await session.execute(

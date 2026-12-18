@@ -2,6 +2,15 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.4] - 2026-12-18
+
+- The Master Discoverer scans all hosts in one step and saves every service it identifies, so a run no longer stops halfway on a 25-host network with a local model.
+- With nmap installed, web pages keep their page title as the name (for example "Omada", not "Apache Tomcat"), and "tcpwrapped" ports are no longer saved as services.
+- DNS over TLS (port 853) is saved as a plain TCP service, so its check no longer reports it as down.
+- Fixed: scanning a Windows PC with Remote Desktop failed with an SSL error.
+- Fixed: the same address range could be added twice, so every scan ran twice.
+- Fixed: the wizard's Scan now button could be clicked again while a scan was starting.
+
 ## [1.8.3] - 2026-12-17
 
 - The Master Discoverer now finds open ports and names the service behind each by itself (the Reviewer agent is merged into it). It uses nmap when installed and Banana's own probes when not, so the agents work without nmap. The setup wizard suggests installing nmap when it is missing.

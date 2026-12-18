@@ -1,3 +1,4 @@
+import asyncio
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -75,9 +76,17 @@ async def _internet_access(session: AppSession) -> InternetAccess:
     )
 
 
+_scan_all: asyncio.Task[None] | None = None
+"""The running "scan all": a network counts as scanning only once its own scan has begun, so without this
+the status reads idle right after the click and between two networks."""
+
+
 @router.post("/scan-all", status_code=202)
 async def scan_all() -> dict[str, str]:
-    spawn(run_discovery_for_all_networks(get_databases()), "scan-all-networks")
+    global _scan_all
+    if _scan_all is not None and not _scan_all.done():
+        return {"status": "already scanning"}
+    _scan_all = spawn(run_discovery_for_all_networks(get_databases()), "scan-all-networks")
     return {"status": "scan started"}
 
 
@@ -85,7 +94,8 @@ async def scan_all() -> dict[str, str]:
 async def scan_status() -> ScanOverview:
     statuses = get_scan_status_registry().all()
     return ScanOverview(
-        scanning=any(s.status == "scanning" for s in statuses),
+        scanning=any(s.status == "scanning" for s in statuses)
+        or (_scan_all is not None and not _scan_all.done()),
         total_hosts=sum(s.total_hosts for s in statuses if s.status == "scanning"),
         scanned_hosts=sum(s.scanned_hosts for s in statuses if s.status == "scanning"),
     )

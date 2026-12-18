@@ -60,9 +60,14 @@ function explainStepBody(step: AiRunStep): string {
   const result = asObject(step.response)
   if (result.error) return `Tool ${step.name} was refused or failed: ${String(result.error)}`
   if (step.name === 'scan_host') {
+    const saved = Number(result.saved_services ?? 0)
+    const kept = result.dry_run ? 'Dry run: nothing saved.' : `${saved} ${saved === 1 ? 'service' : 'services'} saved.`
+    if (Array.isArray(result.hosts)) {
+      return `Scanned ${result.hosts.length} ${result.hosts.length === 1 ? 'host' : 'hosts'}. ${kept}`
+    }
     const open = Array.isArray(result.open_ports) ? result.open_ports.length : 0
     const how = result.method === 'nmap' ? 'with nmap' : "with Banana's own probes"
-    return `Scanned ${String(args.target)} ${how}: ${open} open ${open === 1 ? 'port' : 'ports'}.`
+    return `Scanned ${String(args.target)} ${how}: ${open} open ${open === 1 ? 'port' : 'ports'}. ${kept}`
   }
   if (step.name === 'run_nmap') {
     return `Ran nmap on ${String(args.target)}${args.ports ? ` (ports ${String(args.ports)})` : ''} with flags ${JSON.stringify(args.flags ?? [])}.`

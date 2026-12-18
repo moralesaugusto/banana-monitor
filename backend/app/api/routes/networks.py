@@ -39,12 +39,27 @@ async def list_networks(session: AppSession) -> list[Network]:
     return list(result.scalars().all())
 
 
+async def _refuse_duplicate(
+    session: AppSession, site_id: int, cidr: str, network_id: int | None = None
+) -> None:
+    """The same range twice on one site would scan every address twice and file its devices under
+    either."""
+    same = await session.scalar(
+        select(Network).where(
+            Network.site_id == site_id, Network.cidr == cidr, Network.id != (network_id or 0)
+        )
+    )
+    if same is not None:
+        raise HTTPException(status_code=409, detail=f"{cidr} is already added as {same.name}")
+
+
 @router.post("", response_model=NetworkRead, status_code=201)
 async def create_network(payload: NetworkCreate, session: AppSession) -> Network:
     site_id = payload.site_id
     if site_id is None:
         site = await ensure_default_site(session)
         site_id = site.id
+    await _refuse_duplicate(session, site_id, payload.cidr)
 
     network = Network(
         site_id=site_id,
@@ -72,6 +87,8 @@ async def get_network(network_id: int, session: AppSession) -> Network:
 @router.patch("/{network_id}", response_model=NetworkRead)
 async def update_network(network_id: int, payload: NetworkUpdate, session: AppSession) -> Network:
     network = await _get_or_404(session, network_id)
+    if payload.cidr is not None:
+        await _refuse_duplicate(session, network.site_id, payload.cidr, network_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(network, field, value)
     await session.commit()

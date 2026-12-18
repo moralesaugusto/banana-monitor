@@ -9,8 +9,10 @@ from typing import Literal
 from app.llm.agent_tools import (
     DISCOVER_TIMEOUT_SECONDS,
     FORM_SUBMIT_TIMEOUT_SECONDS,
+    HOST_SCAN_CONCURRENCY,
     MAX_FETCH_BYTES,
     MAX_REDIRECTS,
+    MAX_SCAN_TARGETS,
     NC_TIMEOUT_SECONDS,
     NMAP_TIMEOUT_SECONDS,
     PROBE_CONCURRENCY,
@@ -48,11 +50,13 @@ TOOL_GUIDES: dict[str, ToolGuide] = {
         "lan",
         "Connects from the Banana host to the target's TCP ports and reads what answers. With nmap installed "
         "(and allowed in Settings > General) nmap -sV names the open ports, with no shell; ports it cannot "
-        "name, or every port without nmap, get Banana's own Python probes.",
+        "name, or every port without nmap, get Banana's own Python probes. Every service it identifies is "
+        "saved to the Services tab, as record_service would.",
         (
             _TARGET,
             "Ports may only contain digits, commas and dashes.",
-            f"At most {PROBE_CONCURRENCY} ports are probed at once.",
+            f"At most {PROBE_CONCURRENCY} ports are probed at once, on {HOST_SCAN_CONCURRENCY} hosts at a "
+            f"time, and one call takes at most {MAX_SCAN_TARGETS} addresses.",
             "Probes never send credentials and do not verify certificates, because many home services "
             "self-sign.",
         ),

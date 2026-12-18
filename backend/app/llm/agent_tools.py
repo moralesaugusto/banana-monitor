@@ -107,6 +107,9 @@ PROGRAM_FOR_TOOL = {"run_nmap": "nmap", "run_nc": "nc"}
 """Tools that run an outside program. A run does not offer one whose program is missing, so a model never
 spends its turns on "not installed" errors."""
 PROBE_CONCURRENCY = 16
+MAX_SCAN_TARGETS = 50
+HOST_SCAN_CONCURRENCY = 2
+"""Hosts scan_host checks at once: each one's port scan opens up to 256 connections at a time."""
 
 
 def tools_missing_a_program() -> set[str]:
@@ -119,18 +122,24 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "scan_host",
             "description": (
-                "Find the open TCP ports of ONE IP address on the monitored LAN and identify what answers on "
+                "Find the open TCP ports of IP addresses on the monitored LAN and identify what answers on "
                 "each: product and version when known, or the web page, certificate or banner it returned. "
                 "Uses nmap when it is installed, otherwise Banana's own probes; the result says which. "
-                "Without ports it checks about 1,100 common ports."
+                "Every service it identifies is saved to the Services tab (saved: true). "
+                "Without ports it checks about 1,100 common ports. Give target for one address, or targets "
+                "to scan several in one call."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "target": {"type": "string", "description": "A single IPv4 address"},
+                    "targets": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Several IPv4 addresses, instead of target",
+                    },
                     "ports": {"type": "string", "description": "optional, e.g. 22,80,443 or 1-1024"},
                 },
-                "required": ["target"],
             },
         },
     },
@@ -186,7 +195,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "name": "record_service",
             "description": (
                 "Record an open service you have identified. It appears in the Services tab. "
-                "service_type is http, https, dns or tcp."
+                "service_type is http, https, dns or tcp. scan_host already saves what it identifies: "
+                "use this to correct one or to add one it could not name."
             ),
             "parameters": {
                 "type": "object",
@@ -550,9 +560,35 @@ async def _probe_port(ip: str, port: int) -> dict[str, Any]:
     return found
 
 
-async def scan_host(databases: Databases, arguments: dict[str, Any]) -> Any:
-    ip, _, in_scope = await _validate_target(databases, str(arguments.get("target", "")))
+async def scan_host(databases: Databases, arguments: dict[str, Any], *, save: bool = True) -> Any:
+    """One target, or several in one call: a model that asks for one tool per turn otherwise spends a turn
+    per host and runs out of turns before a run's targets are all scanned."""
     ports = _port_list(arguments.get("ports"))
+    targets = arguments.get("targets")
+    if targets is None:
+        return await _scan_one_host(databases, str(arguments.get("target", "")), ports, save)
+    if not isinstance(targets, list) or not targets or len(targets) > MAX_SCAN_TARGETS:
+        raise AgentToolError(f"targets must be a list of 1 to {MAX_SCAN_TARGETS} IPv4 addresses")
+    gate = asyncio.Semaphore(HOST_SCAN_CONCURRENCY)
+
+    async def one(target: str) -> dict[str, Any]:
+        async with gate:
+            try:
+                return await _scan_one_host(databases, target, ports, save)
+            except AgentToolError as exc:  # one bad address must not hide the others' results
+                return {"target": target, "error": str(exc)}
+
+    hosts = await asyncio.gather(*(one(str(t)) for t in targets))
+    result = {"hosts": hosts, "saved_services": sum(h.get("saved_services", 0) for h in hosts)}
+    if not save:
+        result["dry_run"] = True
+    return result
+
+
+async def _scan_one_host(
+    databases: Databases, target: str, ports: list[int] | None, save: bool
+) -> dict[str, Any]:
+    ip, network_id, in_scope = await _validate_target(databases, target)
     async with databases.app_session_factory() as session:
         discovery = await ensure_default_discovery_settings(session)
         use_nmap = discovery.nmap_enabled and shutil.which("nmap") is not None
@@ -574,7 +610,8 @@ async def scan_host(databases: Databases, arguments: dict[str, Any]) -> Any:
             "service_type": nmap_scan.service_type_for(info, port),
         }
         for port, info in identified.items()
-        if info.get("method") == "probed"  # "table" is only nmap's guess from the port number
+        # "table" is only nmap's guess from the port number; "tcpwrapped" means the connection was closed.
+        if info.get("method") == "probed" and info.get("name") != "tcpwrapped"
     ]
     # Ports nmap could not name (or every port, without nmap) get Banana's own probes.
     gate = asyncio.Semaphore(PROBE_CONCURRENCY)
@@ -583,15 +620,34 @@ async def scan_host(databases: Databases, arguments: dict[str, Any]) -> Any:
         async with gate:
             return await _probe_port(ip, port)
 
+    async def read_page(service: dict[str, Any]) -> None:
+        # nmap names the web server ("Apache Tomcat"); the page title names the device ("Omada").
+        async with gate:
+            http = await probe_http(ip, service["port"], scheme=service["service_type"])
+        if http:
+            service["http"] = http
+
     named = {s["port"] for s in services}
+    await asyncio.gather(*(read_page(s) for s in services if s["service_type"] in ("http", "https")))
     services += await asyncio.gather(*(probe(p) for p in open_ports if p not in named))
     services.sort(key=lambda s: s["port"])
+    # Saved here rather than by the model: copying each one into record_service cost a model turn per
+    # service, and a run with many targets ran out of turns before it had scanned them all.
+    for service in services:
+        if service["identified_by"] and save:
+            fingerprint = _scan_fingerprint(service)
+            port, service_type = service["port"], service["service_type"]
+            await _save_service(databases, ip, network_id, port, service_type, fingerprint)
+            service["saved"] = True
     result: dict[str, Any] = {
         "target": ip,
         "method": "nmap" if use_nmap else "builtin",
         "open_ports": open_ports,
         "services": services,
+        "saved_services": sum(1 for s in services if s.get("saved")),
     }
+    if not save:
+        result["dry_run"] = True  # scanned for real, nothing saved
     result.update(_scope_note(ip, in_scope))
     return result
 
@@ -666,6 +722,21 @@ async def record_service(databases: Databases, arguments: dict[str, Any]) -> Any
     if service_type not in (ServiceType.HTTP, ServiceType.HTTPS, ServiceType.DNS, ServiceType.TCP):
         raise AgentToolError("service_type must be http, https, dns or tcp")
 
+    fingerprint = {
+        key: str(arguments[key]) for key in ("name", "product", "version", "notes") if arguments.get(key)
+    }
+    service_id = await _save_service(databases, ip, network_id, port, service_type.value, fingerprint)
+    return {"recorded": True, "service_id": service_id, **_scope_note(ip, in_scope)}
+
+
+async def _save_service(
+    databases: Databases,
+    ip: str,
+    network_id: int | None,
+    port: int,
+    service_type: str,
+    fingerprint: dict[str, str],
+) -> int:
     async with databases.app_session_factory() as session:
         device_id = (
             (await session.execute(select(DeviceAddress.device_id).where(DeviceAddress.ip_address == ip)))
@@ -676,20 +747,30 @@ async def record_service(databases: Databases, arguments: dict[str, Any]) -> Any
         device_id = await DiscoveryService(databases).record_device_observation(
             network_id=network_id, ip=ip, mac=None, hostname=None, open_ports=[port], via="ai_mode"
         )
-
-    fingerprint = {
-        key: str(arguments[key]) for key in ("name", "product", "version", "notes") if arguments.get(key)
-    }
-    fingerprint["source"] = "ai"
-    service_id = await DiscoveredServiceStore(databases).upsert(
+    return await DiscoveredServiceStore(databases).upsert(
         device_id=device_id,
         ip=ip,
         port=port,
-        service_type=service_type.value,
+        service_type=service_type,
         source="ai",
-        fingerprint=fingerprint,
+        fingerprint={**fingerprint, "source": "ai"},
     )
-    return {"recorded": True, "service_id": service_id, **_scope_note(ip, in_scope)}
+
+
+def _scan_fingerprint(service: dict[str, Any]) -> dict[str, str]:
+    """What scan_host saves for a service it identified: nmap's name, product and version, or the web page,
+    certificate or banner a probe got."""
+    http = service.get("http") or {}
+    tls = service.get("tls") or {}
+    # The title of an error page ("Not Found") names nothing.
+    title = http.get("title") if str(http.get("status_code", "")).startswith(("2", "3")) else None
+    found = {
+        "name": title or service.get("name"),
+        "product": service.get("product") or http.get("server"),
+        "version": service.get("version"),
+        "notes": service.get("banner") or tls.get("subject"),
+    }
+    return {key: str(value) for key, value in found.items() if value}
 
 
 async def report_open_ports(databases: Databases, arguments: dict[str, Any]) -> Any:
@@ -1342,6 +1423,8 @@ async def dispatch(
         return {"saved": False, "dry_run": True, "note": str(arguments.get("note") or "")}
     if dry_run and name == "add_knowledge_entry":
         return {"saved": False, "dry_run": True}
+    if name == "scan_host":
+        return await scan_host(databases, arguments, save=not dry_run)
     if name == "remember":
         return await remember(databases, arguments, agent_name=agent_name)
     if name == "record_finding":

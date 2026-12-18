@@ -203,3 +203,18 @@ async def test_delete_network_keeps_its_devices_and_candidates(client: AsyncClie
     async with get_databases().app_session_factory() as session:
         candidate = (await session.execute(select(DiscoveredCandidate))).scalar_one()
         assert candidate.network_id is None
+
+
+@pytest.mark.asyncio
+async def test_the_same_range_cannot_be_added_twice(client: AsyncClient) -> None:
+    home = (await client.post("/api/networks", json={"name": "Home", "cidr": "192.168.1.0/24"})).json()
+    again = await client.post("/api/networks", json={"name": "copy", "cidr": "192.168.1.7/24"})
+    assert again.status_code == 409
+    assert again.json()["detail"] == "192.168.1.0/24 is already added as Home"
+
+    other = (await client.post("/api/networks", json={"name": "Lab", "cidr": "10.0.0.0/24"})).json()
+    moved = await client.patch(f"/api/networks/{other['id']}", json={"cidr": "192.168.1.0/24"})
+    assert moved.status_code == 409
+    # A network keeps its own range when other fields change.
+    kept = await client.patch(f"/api/networks/{home['id']}", json={"cidr": "192.168.1.0/24"})
+    assert kept.status_code == 200

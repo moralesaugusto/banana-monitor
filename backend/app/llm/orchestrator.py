@@ -469,6 +469,8 @@ async def _run_tool(
         if name == "record_service" and (result.get("recorded") or result.get("dry_run")):
             ctx.recorded += 1 if result.get("recorded") else 0
             await _announce_service(ctx, cfg, env, arguments, result)
+        if name == "scan_host":
+            ctx.recorded += int(result.get("saved_services") or 0)
         if name == "report_open_ports" and (result.get("reported") or result.get("dry_run")):
             await _announce_ports(ctx, cfg, env, arguments, result)
     except (AgentToolError, json.JSONDecodeError) as exc:
