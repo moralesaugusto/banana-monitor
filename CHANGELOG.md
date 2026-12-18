@@ -9,6 +9,7 @@ What changed in each release, in short. The newest is first.
 - Fixed: the Health Inspector recorded "All checks passed" for hosts it never logged in to. Health, OS and update findings now need a login to that host, and hosts nobody could open are listed as not assessed.
 - Fixed: the Health Inspector ran out of steps after a few hosts. Banana now reads each host's health itself in one login, including hosts only a pooled login opens.
 - Fixed: the chat assistant's god tool could not use pooled logins or chose SSH for Windows hosts.
+- Fixed: an agent's page said every change needs your approval, also when the agent holds the god tool, which never asks. The "May change hosts" option now says which tool asks and which does not.
 
 ## [1.8.4] - 2026-12-18
 

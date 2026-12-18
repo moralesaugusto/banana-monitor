@@ -168,7 +168,7 @@ export function readersOf(agent: Agent, all: Agent[]): string[] {
   return all.filter((a) => a.enabled && a.name !== agent.name && a.subscribes.some((p) => topicMatches(p, topic))).map((a) => a.name)
 }
 
-export type ToolGroup = 'discovery' | 'inspection' | 'team' | 'internet' | 'knowledge' | 'custom'
+export type ToolGroup = 'discovery' | 'inspection' | 'team' | 'internet' | 'knowledge' | 'sensitive' | 'custom'
 
 export const TOOL_GROUPS: { id: ToolGroup; label: string; members: string[] }[] = [
   {
@@ -179,7 +179,7 @@ export const TOOL_GROUPS: { id: ToolGroup; label: string; members: string[] }[] 
   {
     id: 'inspection',
     label: 'Host inspection',
-    members: ['list_inspect_targets', 'ssh_readonly', 'winrm_readonly', 'proxmox_get', 'http_inspect', 'apply_updates', 'god_shell'],
+    members: ['list_inspect_targets', 'ssh_readonly', 'winrm_readonly', 'proxmox_get', 'http_inspect', 'apply_updates'],
   },
   {
     id: 'team',
@@ -191,6 +191,7 @@ export const TOOL_GROUPS: { id: ToolGroup; label: string; members: string[] }[] 
   },
   { id: 'internet', label: 'Internet', members: ['web_search', 'fetch_url', 'virustotal_lookup'] },
   { id: 'knowledge', label: 'Knowledge base', members: ['search_knowledge', 'add_knowledge_entry'] },
+  { id: 'sensitive', label: 'Sensitive Tools', members: ['god_shell'] },
 ]
 
 export function groupTools(names: string[]): { id: ToolGroup; label: string; tools: string[] }[] {

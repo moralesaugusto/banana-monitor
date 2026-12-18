@@ -273,7 +273,11 @@ export function AgentDetail({
         <Section title="Safety">
           <Row label="Human in the loop">{APPROVAL_LABELS[agent.require_approval]}</Row>
           <Row label="Changes">
-            {agent.allow_changes ? 'May change hosts; every change needs your approval' : 'Read-only'}
+            {!agent.allow_changes
+              ? 'Read-only'
+              : agent.enabled_tools.includes('god_shell')
+                ? 'May change hosts; god_shell runs any command without asking'
+                : 'May change hosts; every change needs your approval'}
           </Row>
           <Row label="Stored credentials">
             {agent.credential_scope === 'pool'

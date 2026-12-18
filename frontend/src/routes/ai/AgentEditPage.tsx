@@ -844,10 +844,23 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                 ))}
               </select>
             </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={draft.allow_changes} onChange={(e) => set('allow_changes', e.target.checked)} />
-              May change hosts (needed for apply_updates, which waits for your approval, and god_shell, which does not)
-            </label>
+            <div>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={draft.allow_changes} onChange={(e) => set('allow_changes', e.target.checked)} />
+                May change hosts
+              </label>
+              <div className="mt-1 pl-6 text-xs text-fg-muted">
+                Required for the two tools that change hosts:
+                <ul className="list-disc pl-4">
+                  <li>
+                    <span className="font-mono">apply_updates</span>: asks for your approval every time
+                  </li>
+                  <li>
+                    <span className="font-mono">god_shell</span>: runs any command without asking
+                  </li>
+                </ul>
+              </div>
+            </div>
           </Panel>
 
           <CredentialScopePanel

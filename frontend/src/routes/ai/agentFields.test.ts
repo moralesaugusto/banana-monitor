@@ -48,12 +48,13 @@ describe('firstSentence', () => {
 
 describe('groupTools', () => {
   it('groups known tools by purpose and puts the rest under custom tools', () => {
-    const groups = groupTools(['run_nmap', 'ssh_readonly', 'web_search', 'whatweb', 'publish_message'])
+    const groups = groupTools(['run_nmap', 'ssh_readonly', 'god_shell', 'web_search', 'whatweb', 'publish_message'])
     expect(groups.map((g) => [g.id, g.tools])).toEqual([
       ['discovery', ['run_nmap']],
       ['inspection', ['ssh_readonly']],
       ['team', ['publish_message']],
       ['internet', ['web_search']],
+      ['sensitive', ['god_shell']],
       ['custom', ['whatweb']],
     ])
   })
