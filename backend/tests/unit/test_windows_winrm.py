@@ -136,9 +136,11 @@ def test_http_port_requires_message_encryption(monkeypatch, port, url, encryptio
             seen.update(kwargs, url=target)
 
         def run_ps(self, script):
+            seen["script"] = script
             return SimpleNamespace(status_code=0, std_out=b"pc", std_err=b"")
 
     monkeypatch.setattr(winrm_plugin.winrm, "Session", Session)
     config = winrm_plugin.WindowsWinrmConfig(device_id=1, host="10.77.0.50", port=port)
     assert winrm_plugin._run_powershell_sync(config, CREDENTIAL, "hostname") == (0, "pc", "")
     assert (seen["url"], seen.get("message_encryption"), seen["transport"]) == (url, encryption, "ntlm")
+    assert seen["script"] == "$ProgressPreference = 'SilentlyContinue'\nhostname"

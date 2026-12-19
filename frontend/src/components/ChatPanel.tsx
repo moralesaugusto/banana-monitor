@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import Markdown from 'react-markdown'
 import { Link } from 'react-router-dom'
-import { useAssistantMessages, useClearAssistantMessages, useStreamChatMessage } from '../api/assistant'
+import {
+  type ToolCallRecord,
+  useAssistantMessages,
+  useClearAssistantMessages,
+  useStreamChatMessage,
+} from '../api/assistant'
 import { Badge } from './Badge'
 import { Card } from './Card'
 import { ChatIcon, CloseIcon, SettingsIcon } from './icons'
@@ -9,15 +14,36 @@ import { ChatIcon, CloseIcon, SettingsIcon } from './icons'
 const inputClasses =
   'rounded-control border border-line bg-surface px-2 py-1 text-sm text-fg focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent'
 
-function ToolCallChip({ name, arguments: args }: { name: string; arguments: Record<string, unknown> }) {
-  const argSummary = Object.entries(args)
+/** What went wrong in a call, in the tool's own words: a refused call returns `error`, a command that ran
+ * and failed returns a non-zero `exit_status`. Null when it worked. */
+function callError(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null
+  const { error, exit_status: status, stderr } = result as Record<string, unknown>
+  if (typeof error === 'string') return error
+  if (typeof status === 'number' && status !== 0) {
+    const detail = typeof stderr === 'string' ? stderr.trim() : ''
+    return `exit status ${status}${detail ? `: ${detail}` : ''}`
+  }
+  return null
+}
+
+function ToolCall({ call }: { call: ToolCallRecord }) {
+  const argSummary = Object.entries(call.arguments)
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(', ')
+  const error = callError(call.result)
   return (
-    <Badge tone="info">
-      → {name}
-      {argSummary ? ` (${argSummary})` : ''}
-    </Badge>
+    <div className="max-w-full">
+      <Badge tone={error ? 'bad' : 'info'}>
+        → {call.name}
+        {argSummary ? ` (${argSummary})` : ''}
+      </Badge>
+      {error && (
+        <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -94,7 +120,7 @@ export function ChatPanel() {
               {message.tool_calls && message.tool_calls.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {message.tool_calls.map((call, i) => (
-                    <ToolCallChip key={i} name={call.name} arguments={call.arguments} />
+                    <ToolCall key={i} call={call} />
                   ))}
                 </div>
               )}

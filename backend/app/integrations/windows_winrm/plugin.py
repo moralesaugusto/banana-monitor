@@ -77,6 +77,11 @@ class WindowsPasswordCredential(BaseModel):
     password: str
 
 
+NO_PROGRESS = "$ProgressPreference = 'SilentlyContinue'\n"
+"""PowerShell sends progress ("Preparing modules for first use") to stderr as raw XML, which then reads as
+the error of any command that fails quietly."""
+
+
 def _run_powershell_sync(
     config: WindowsWinrmConfig, credential: dict[str, Any], script: str
 ) -> tuple[int, str, str]:
@@ -99,7 +104,7 @@ def _run_powershell_sync(
             operation_timeout_sec=int(config.timeout_seconds),
             **kwargs,
         )
-        result = session.run_ps(script)
+        result = session.run_ps(NO_PROGRESS + script)
         stdout = result.std_out.decode(errors="replace")
         return result.status_code, stdout, result.std_err.decode(errors="replace")
     finally:

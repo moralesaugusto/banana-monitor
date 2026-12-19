@@ -108,6 +108,42 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(screen.queryByText('hello')).not.toBeInTheDocument())
   })
 
+  it("shows a failed call's own error, and nothing extra for one that worked", async () => {
+    const refused = 'SSH to 192.168.1.50: the host refused the 2 stored credentials'
+    server.use(
+      http.get('/api/assistant/messages', () =>
+        HttpResponse.json([
+          {
+            id: 1,
+            ts: new Date().toISOString(),
+            role: 'assistant',
+            content: 'No credential is stored.',
+            tool_calls: [
+              { name: 'god_shell', arguments: { host: '192.168.1.50' }, result: { error: refused } },
+              {
+                name: 'god_shell',
+                arguments: { command: 'cat /nope' },
+                result: { exit_status: 1, stdout: '', stderr: 'No such file\n' },
+              },
+              {
+                name: 'god_shell',
+                arguments: { command: 'hostname' },
+                result: { exit_status: 0, stdout: 'pc', stderr: 'a harmless warning' },
+              },
+            ],
+          },
+        ] satisfies AssistantMessage[]),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPanel()
+    await user.click(screen.getByTitle('Open assistant'))
+
+    expect(await screen.findByText(refused)).toBeInTheDocument()
+    expect(screen.getByText('exit status 1: No such file')).toBeInTheDocument()
+    expect(screen.queryByText(/harmless warning/)).not.toBeInTheDocument()
+  })
+
   it('links the settings gear to the Assistant tab under AI Mode settings', async () => {
     server.use(http.get('/api/assistant/messages', () => HttpResponse.json([])))
     const user = userEvent.setup()
