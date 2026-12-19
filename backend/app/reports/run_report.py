@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import Databases
 from app.domain.enums import HealthStatus
-from app.domain.models import AiRun, Device, HostFinding, Report, utcnow
+from app.domain.models import AiRun, Device, HostFinding, Report
 from app.reports.builder import (
     SEVERITY_RANK,
     _cell,
@@ -24,7 +24,7 @@ from app.reports.builder import (
     snapshot_markdown,
 )
 from app.reports.current import alert_problems
-from app.reports.problems import group_problems, host_list, problems_markdown, sort_problems
+from app.reports.problems import group_problems, host_list, problems_markdown, problems_title, sort_problems
 from app.telegram.bot import notify_report_saved
 
 ALL_NETWORKS = "All networks"
@@ -141,6 +141,10 @@ def _unassessed(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [d for d in devices if not d["findings"] and not d["os"]]
 
 
+def _assessed(devices: list[dict[str, Any]]) -> str:
+    return f"{len(devices) - len(_unassessed(devices))} of {len(devices)} hosts have data."
+
+
 def _coverage(devices: list[dict[str, Any]], notes: list[str]) -> list[str]:
     missing = _unassessed(devices)
     lines = ["", "## Coverage", ""]
@@ -155,10 +159,10 @@ def _coverage(devices: list[dict[str, Any]], notes: list[str]) -> list[str]:
 
 
 def _network_markdown(
-    scope: Scope, run_id: int | None, delta: dict[str, Any] | None, narrative: str | None, notes: list[str]
+    scope: Scope, delta: dict[str, Any] | None, narrative: str | None, notes: list[str]
 ) -> str:
     snap = scope.snapshot
-    lines = [f"Run #{run_id}. Scope: {scope.name}." if run_id else f"Scope: {scope.name}."]
+    lines = [_assessed(snap["devices"])]
     lines += problems_markdown(scope.problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
@@ -174,12 +178,11 @@ def _network_markdown(
 def _rollup_markdown(
     scopes: list[Scope],
     problems: list[dict[str, Any]],
-    run_id: int | None,
     narrative: str | None,
     notes: list[str],
 ) -> str:
     devices = [d for s in scopes for d in s.snapshot["devices"]]
-    lines = [f"Run #{run_id}. Scope: all networks the run covered." if run_id else "Scope: all networks."]
+    lines = [_assessed(devices)]
     lines += problems_markdown(problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
@@ -254,7 +257,6 @@ async def save_run_reports(
     """Saves one report per network (plus the roll-up when there are several) and notifies once."""
     if not scopes:
         return []
-    stamp = utcnow().strftime("%Y-%m-%d %H:%M")
     single = len(scopes) == 1
     saved: list[Report] = []
     async with databases.app_session_factory() as session:
@@ -262,12 +264,15 @@ async def save_run_reports(
             delta = await _delta(session, scope)
             saved.append(
                 Report(
-                    title=f"{scope.name} report, run #{run_id}, {stamp}",
+                    title=problems_title(
+                        scope.problems,
+                        "hosts without a network" if scope.name == UNASSIGNED else scope.name,
+                    ),
                     source="run",
                     scope=scope.name,
                     run_id=run_id,
                     snapshot=scope.snapshot,
-                    content=_network_markdown(scope, run_id, delta, narrative if single else None, notes),
+                    content=_network_markdown(scope, delta, narrative if single else None, notes),
                 )
             )
         if not single:
@@ -275,11 +280,11 @@ async def save_run_reports(
             problems = await _problems(session, devices, run_id)
             saved.append(
                 Report(
-                    title=f"{ALL_NETWORKS} report, run #{run_id}, {stamp}",
+                    title=problems_title(problems, "all networks"),
                     source="run",
                     scope=ALL_NETWORKS,
                     run_id=run_id,
-                    content=_rollup_markdown(scopes, problems, run_id, narrative, notes),
+                    content=_rollup_markdown(scopes, problems, narrative, notes),
                 )
             )
         session.add_all(saved)

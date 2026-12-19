@@ -13,3 +13,14 @@ export function formatPause(seconds: number): string {
   const count = seconds / size
   return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
+
+/** A moment in the reader's own time: "today 8:20 AM", "yesterday 8:20 AM", otherwise with its date. */
+export function formatWhen(iso: string, now = new Date()): string {
+  const date = new Date(iso)
+  const time = date.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (date.toDateString() === now.toDateString()) return `today ${time}`
+  if (date.toDateString() === yesterday.toDateString()) return `yesterday ${time}`
+  return `${date.toLocaleDateString(undefined, { dateStyle: 'medium' })} ${time}`
+}

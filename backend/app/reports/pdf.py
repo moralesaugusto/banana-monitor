@@ -9,6 +9,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     Flowable,
@@ -27,22 +28,49 @@ _LEVELS = {"Urgent": "#c81e1e", "Soon": "#b45309", "Later": "#5f6368"}
 _LEVEL = '<font color="{}"><b>{}</b></font>'
 """The level that starts each line of "Main problems"."""
 
+_NO_GLYPH = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2212": "-",
+        "\u2009": " ",
+        "\u202f": "\u00a0",
+        "\u2192": "->",
+        "\u2264": "<=",
+        "\u2265": ">=",
+    }
+)
+"""Characters models like to write that the PDF's built-in font prints as a black square."""
+
 
 def _inline(text: str) -> str:
-    text = escape(text)
+    text = escape(text.translate(_NO_GLYPH))
     text = re.sub(r"^\*\*(Urgent|Soon|Later)\*\*", lambda m: _LEVEL.format(_LEVELS[m[1]], m[1]), text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     return re.sub(r"`(.+?)`", r'<font face="Courier">\1</font>', text)
 
 
+def _column_widths(rows: list[list[str]], cell: ParagraphStyle, usable: float) -> list[float]:
+    """Every column fits its longest word, so short ones do not break inside a word; what is left of the
+    page goes to the columns with longer text. A very long word may still break."""
+    padding = 13
+
+    def width(text: str) -> float:
+        return float(stringWidth(text, cell.fontName, cell.fontSize)) + padding
+
+    columns = [[r[i] for r in rows if i < len(r)] for i in range(len(rows[0]))]
+    words = [min(max(width(w) for c in col for w in c.split() or [""]), usable / 4) for col in columns]
+    if sum(words) >= usable:
+        return [usable * w / sum(words) for w in words]
+    extra = [max(0.0, max(width(c) for c in col) - w) for col, w in zip(columns, words, strict=True)]
+    spare = min(1.0, (usable - sum(words)) / (sum(extra) or 1.0))
+    return [w + e * spare for w, e in zip(words, extra, strict=True)]
+
+
 def _table(rows: list[list[str]], cell: ParagraphStyle) -> Table:
     data = [[Paragraph(_inline(c), cell) for c in row] for row in rows]
-    # Column widths follow the longest cell (bounded), so a nine-column host table keeps its short
-    # columns narrow instead of splitting the page width evenly and wrapping every word.
-    longest = [max(len(r[i]) if i < len(r) else 0 for r in rows) for i in range(len(rows[0]))]
-    weights = [min(max(6, n), 40) for n in longest]
-    usable = A4[0] - 30 * mm
-    table = Table(data, colWidths=[usable * w / sum(weights) for w in weights], repeatRows=1, hAlign="LEFT")
+    widths = _column_widths(rows, cell, A4[0] - 30 * mm)
+    table = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")
     table.setStyle(
         TableStyle(
             [
@@ -60,8 +88,8 @@ def markdown_to_pdf(title: str, markdown: str) -> bytes:
     body = styles["BodyText"]
     cell = ParagraphStyle("cell", parent=body, fontSize=8, leading=10)
     h1 = ParagraphStyle("h1", parent=styles["Title"], textColor=_SPOT, alignment=0)
-    h2 = ParagraphStyle("h2", parent=styles["Heading2"], textColor=_SPOT, spaceBefore=12)
-    h3 = ParagraphStyle("h3", parent=styles["Heading3"], spaceBefore=8)
+    h2 = ParagraphStyle("h2", parent=styles["Heading2"], textColor=_SPOT, spaceBefore=12, keepWithNext=1)
+    h3 = ParagraphStyle("h3", parent=styles["Heading3"], spaceBefore=8, keepWithNext=1)
 
     story: list[Flowable] = [Paragraph(_inline(title), h1), Spacer(1, 2 * mm)]
     bullets: list[str] = []

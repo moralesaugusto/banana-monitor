@@ -157,6 +157,15 @@ def host_list(problem: dict[str, Any], limit: int = 10) -> str:
     return ", ".join(hosts[:limit]) + more
 
 
+def problems_title(problems: list[dict[str, Any]], where: str) -> str:
+    """A report's title: how bad it is, so a list of reports can be read at a glance."""
+    if not problems:
+        return f"No problems recorded on {where}"
+    urgent = sum(p["level"] == URGENT for p in problems)
+    count = f"{len(problems)} problem{'' if len(problems) == 1 else 's'}"
+    return f"{count} on {where}" + (f", {urgent} urgent" if urgent else "")
+
+
 def problems_markdown(problems: list[dict[str, Any]]) -> list[str]:
     """The "Main problems" section, written by code: one line per problem with its hosts and the fix."""
     lines = ["", "## Main problems", ""]

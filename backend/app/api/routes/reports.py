@@ -9,6 +9,7 @@ from app.api.routes.ai_mode import start_run
 from app.api.schemas.ai_mode import AiRunStart
 from app.db.session import get_databases
 from app.domain.models import Report
+from app.reports.builder import exported_content
 from app.reports.current import save_snapshot_report
 from app.reports.pdf import markdown_to_pdf
 
@@ -67,7 +68,7 @@ async def get_report(report_id: int, session: AppSession) -> Report:
 async def get_report_markdown(report_id: int, session: AppSession) -> Response:
     report = await _report_or_404(session, report_id)
     return Response(
-        f"# {report.title}\n\n{report.content}",
+        f"# {report.title}\n\n{exported_content(report)}",
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="report-{report.id}.md"'},
     )
@@ -77,7 +78,7 @@ async def get_report_markdown(report_id: int, session: AppSession) -> Response:
 async def get_report_pdf(report_id: int, session: AppSession) -> Response:
     report = await _report_or_404(session, report_id)
     return Response(
-        markdown_to_pdf(report.title, report.content),
+        markdown_to_pdf(report.title, exported_content(report)),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="report-{report.id}.pdf"'},
     )

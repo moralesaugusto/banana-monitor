@@ -64,12 +64,12 @@ function Hero({ data }: { data: OverviewProblems }) {
   const start = useStartAiRun()
   const notAssessed = data.hosts.filter((h) => h.state === 'not_assessed').length
   const report = status?.last_run?.report_id
-  const button = 'inline-flex min-h-12 items-center rounded-control px-5 text-base font-semibold disabled:opacity-60'
+  const button = 'inline-flex min-h-9 items-center rounded-control px-3.5 text-sm font-medium disabled:opacity-60'
   return (
-    <section className="flex flex-wrap items-end justify-between gap-7 rounded-card bg-banana p-6 text-on-banana md:px-10 md:py-9">
+    <section className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-card bg-banana px-5 py-4 text-on-banana">
       <div className="min-w-0 flex-[1_1_420px]">
-        <h1 className="text-4xl font-bold leading-[1.05] tracking-tight text-balance md:text-6xl">{headline(data)}</h1>
-        <p className="mt-3 max-w-[60ch] text-lg leading-normal">
+        <h1 className="text-xl font-semibold tracking-tight">{headline(data)}</h1>
+        <p className="mt-0.5 text-sm">
           {data.last_checked
             ? `The agents last finished a check ${ago(data.last_checked)}.`
             : 'The AI agents have not finished a check, so this only shows what stopped answering.'}
@@ -77,7 +77,7 @@ function Hero({ data }: { data: OverviewProblems }) {
             data.last_checked &&
             ` ${notAssessed} of ${count(data.hosts.length, 'host')} could not be assessed, so they may have problems nobody has seen.`}
         </p>
-        {start.isError && <p className="mt-2 font-semibold">The check could not start: {start.error.message}</p>}
+        {start.isError && <p className="mt-1 text-sm font-semibold">The check could not start: {start.error.message}</p>}
       </div>
       <div className="flex flex-wrap gap-2.5">
         {report && (
@@ -86,14 +86,14 @@ function Hero({ data }: { data: OverviewProblems }) {
           </Link>
         )}
         {status?.run ? (
-          <Link to="/ai/workflow" className={`${button} border-2 border-on-banana`}>
+          <Link to="/ai/workflow" className={`${button} border border-on-banana`}>
             Checking now, watch it
           </Link>
         ) : (
           status?.ai_enabled && (
             <button
               type="button"
-              className={`${button} border-2 border-on-banana`}
+              className={`${button} border border-on-banana`}
               disabled={start.isPending}
               onClick={() => start.mutate({ targets: [], dry_run: false })}
             >
@@ -119,11 +119,11 @@ function ProblemCard({ problem, open, onToggle }: { problem: Problem; open: bool
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-4 rounded-card px-5 py-4 text-left"
+        className="flex w-full items-center gap-3 rounded-card px-5 py-3 text-left"
       >
-        <span className={`w-16 shrink-0 rounded-lg py-1 text-center text-sm font-semibold ${level.classes}`}>{level.label}</span>
+        <span className={`w-14 shrink-0 rounded-md py-0.5 text-center text-xs font-semibold ${level.classes}`}>{level.label}</span>
         <span className="min-w-0 flex-1">
-          <span className="block text-lg font-semibold leading-snug">{problem.title}</span>
+          <span className="block font-semibold leading-snug">{problem.title}</span>
           <span className="block text-sm text-fg-muted">
             {where}, found by {problem.found_by.join(' and ')}
           </span>
@@ -131,7 +131,7 @@ function ProblemCard({ problem, open, onToggle }: { problem: Problem; open: bool
         <ChevronDownIcon className={`h-5 w-5 shrink-0 text-fg-muted ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="flex flex-col gap-4 px-5 pb-5">
+        <div className="flex flex-col gap-4 px-5 pb-5 text-sm">
           {problem.why && <p className="max-w-[64ch]">{problem.why}</p>}
           <div>
             <h3 className="mb-1.5 text-sm text-fg-muted">What was found</h3>
@@ -151,7 +151,7 @@ function ProblemCard({ problem, open, onToggle }: { problem: Problem; open: bool
                       {e.ip && e.ip !== e.host && <span className="text-fg-muted"> {e.ip}</span>}
                     </span>
                   ))}
-                  <span className="mt-0.5 block break-words font-mono text-[13px] text-fg-muted">{group[0].proof}</span>
+                  <span className="mt-0.5 block break-words font-mono text-xs text-fg-muted">{group[0].proof}</span>
                   {group[0].run_id !== null && (
                     <Link to={`/ai/runs/${group[0].run_id}`} className="text-fg underline underline-offset-2">
                       See every step of run #{group[0].run_id}
@@ -182,7 +182,7 @@ function Agents({ data }: { data: OverviewProblems }) {
   return (
     <Card className="flex flex-col gap-4 p-5">
       <div>
-        <h2 className="text-lg font-semibold leading-snug">What the agents did</h2>
+        <h2 className="font-semibold leading-snug">What the agents did</h2>
         {data.last_run_seconds !== null && (
           <p className="text-sm text-fg-muted">Last check, {formatDuration(data.last_run_seconds * 1000)}</p>
         )}
@@ -194,11 +194,11 @@ function Agents({ data }: { data: OverviewProblems }) {
           {data.agents.map((agent) => (
             <li key={agent.name} className="group flex gap-3.5">
               <span className="flex w-3.5 shrink-0 flex-col items-center" aria-hidden>
-                <span className="mt-1.5 h-3.5 w-3.5 shrink-0 rounded-full bg-banana" />
+                <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-banana" />
                 <span className="w-0.5 flex-1 bg-line-strong group-last:hidden" />
               </span>
-              <span className="min-w-0 pb-5">
-                <span className="block font-semibold">{agent.label}</span>
+              <span className="min-w-0 pb-4">
+                <span className="block text-sm font-semibold">{agent.label}</span>
                 <span className="block text-sm text-fg-muted">{agent.did}</span>
               </span>
             </li>
@@ -217,7 +217,7 @@ function Hosts({ hosts }: { hosts: HostState[] }) {
   if (hosts.length === 0) return null
   return (
     <Card className="p-5">
-      <h2 className="text-lg font-semibold leading-snug">Your {count(hosts.length, 'host')}</h2>
+      <h2 className="font-semibold leading-snug">Your {count(hosts.length, 'host')}</h2>
       <ul className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-[repeat(auto-fill,minmax(176px,1fr))]">
         {(all ? hosts : hosts.slice(0, HOSTS_SHOWN)).map((host) => (
           <li key={host.device_id}>
@@ -228,7 +228,7 @@ function Hosts({ hosts }: { hosts: HostState[] }) {
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${HOST_DOT[host.state]}`} aria-hidden />
-                <span className="min-w-0 break-all text-sm font-semibold md:truncate md:text-base">{host.name}</span>
+                <span className="min-w-0 break-all text-sm font-semibold md:truncate">{host.name}</span>
               </span>
               <span className="line-clamp-2 break-words text-sm leading-snug text-fg-muted">{host.label}</span>
             </Link>
@@ -294,9 +294,6 @@ export function OverviewBeta({ children }: { children?: ReactNode }) {
         >
           Back to the classic Overview
         </button>
-        <Link to="/setup" className="hover:underline">
-          Run the setup wizard again
-        </Link>
       </p>
     </div>
   )

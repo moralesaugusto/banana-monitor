@@ -4,20 +4,12 @@ What changed in each release, in short. The newest is first.
 
 ## [1.8.6] - 2026-12-19
 
-- New: the AI Workflow is made to be watched. An agent turns yellow while it works and says what it is doing and on which host, and messages travel along the arrows. "Full screen" shows only that.
-- New: "Replay the last run" plays a finished run in under a minute, with a slider.
-- Run reports start with the problems and how to fix them, then a short analysis. Long tables are folded.
-- Fixed: the reporter could call something critical that no agent had recorded. It now only gets what the run recorded.
-- Fixed: "Changes since last report" listed hosts as added or removed when a run had only covered other hosts, and service alerts were missing from a network's report.
+- New: the AI Workflow is made to be watched. An agent turns yellow while it works and says what it is doing and on which host. "Full screen" shows only that, and "Replay the last run" plays a finished run in under a minute.
+- New, as a beta: an Overview that starts with what needs you, in plain words, with what was read on which host and how to fix it. It says openly which hosts nobody could assess. Turn it on from Overview or under Settings > General.
+- A report's title says how bad it is ("4 problems on Home, 1 urgent"). It starts with the problems and how to fix them, then a short analysis, and long tables are folded.
+- Fixed: a report could call something critical that no agent had recorded, say "No pending updates" for a host nobody logged in to, list hosts as added or removed when a run had only covered others, and leave out service alerts.
+- Fixed: the PDF broke words in narrow columns and printed some characters as black squares.
 - The network map is readable: it fits its frame and names no longer cover each other.
-- This release comes after 1.9.0 and includes everything in it.
-
-## [1.9.0] - 2026-12-18
-
-- New, as a beta: an Overview that starts with what needs you. Each problem is in plain words, with why it matters, what was read on which host and how to fix it. Turn it on from Overview or under Settings > General, and switch back any time.
-- The new Overview also shows what each agent did in the last run, and says openly which hosts nobody could assess.
-- Reports start with the main problems, each listed once with its hosts.
-- Fixed: a report could repeat the same addresses over and over.
 
 ## [1.8.5] - 2026-12-18
 

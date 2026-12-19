@@ -38,11 +38,11 @@ describe('ReportsPage', () => {
 
   it('groups the per-network reports of a run under one run heading', async () => {
     const base = { source: 'run', run_id: 9, created_at: '2026-11-18T00:00:00Z' }
-    const lab = { ...base, id: 11, title: 'Lab report, run #9', scope: 'Lab' }
-    const dmz = { ...base, id: 12, title: 'DMZ report, run #9', scope: 'DMZ' }
+    const lab = { ...base, id: 11, title: '2 problems on Lab, 1 urgent', scope: 'Lab' }
+    const dmz = { ...base, id: 12, title: 'No problems recorded on DMZ', scope: 'DMZ' }
     server.use(
       http.get('/api/reports', () => HttpResponse.json([lab, dmz])),
-      http.get('/api/reports/11', () => HttpResponse.json({ ...lab, content: 'Lab body' })),
+      http.get('/api/reports/11', () => HttpResponse.json({ ...lab, content: '3 of 4 hosts have data.\n\nLab body' })),
     )
     render(
       <MemoryRouter>
@@ -53,8 +53,10 @@ describe('ReportsPage', () => {
     )
 
     expect(await screen.findAllByText('Run #9')).toHaveLength(1)
-    expect(screen.getByText(/^Lab · /)).toBeInTheDocument()
-    expect(screen.getByText(/^DMZ · /)).toBeInTheDocument()
+    expect(screen.getByText('No problems recorded on DMZ')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '2 problems on Lab, 1 urgent' })).toBeInTheDocument()
+    expect(screen.getByText(/^Run #9, .*2026.*, 3 of 4 hosts have data$/)).toBeInTheDocument()
+    expect(screen.getByText('Lab body')).toBeInTheDocument()
   })
 
   it("shows which agent wrote a report, from source metadata, regardless of what the report's own text says", async () => {

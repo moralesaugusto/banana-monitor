@@ -327,7 +327,7 @@ export function OverviewPage() {
   if (settings?.overview_beta) {
     return (
       <OverviewBeta>
-        {!settings.setup_dismissed && <SetupOffer />}
+        <SetupOffer />
         {data?.attention && <AttentionList attention={data.attention} />}
       </OverviewBeta>
     )

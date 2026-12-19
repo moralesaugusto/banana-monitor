@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.db.session import get_databases
 from app.domain.enums import AlertState, EntityType
-from app.domain.models import AiRun, AiRunStep, AlertStateRow, HostFinding
+from app.domain.models import AiRun, AiRunStep, AlertStateRow, HostFinding, utcnow
 from app.llm.agent_tools import AgentToolError, dispatch
 from app.reports.run_report import collect_scopes, run_digest, save_run_reports
 
@@ -125,7 +125,9 @@ async def test_a_second_run_report_shows_what_changed(client: AsyncClient) -> No
     await _finding(databases, second, "10.0.0.5", "vulnerability", "Telnet open", "high")
     ids = await save_run_reports(databases, second, await collect_scopes(databases, second), None, [])
 
-    content = (await client.get(f"/api/reports/{ids[0]}")).json()["content"]
+    report = (await client.get(f"/api/reports/{ids[0]}")).json()
+    assert report["title"] == "1 problem on Lab, 1 urgent"
+    content = report["content"]
     assert "No earlier report" not in content
     assert "New high finding on web1: Telnet open" in content
 
@@ -143,7 +145,10 @@ async def test_markdown_and_pdf_downloads(client: AsyncClient) -> None:
 
     markdown = await client.get(f"/api/reports/{report_id}/markdown")
     assert markdown.status_code == 200 and markdown.headers["content-type"].startswith("text/markdown")
-    assert markdown.text.startswith("# Lab report") and "Debian 12.5" in markdown.text
+    today = utcnow()
+    line = f"Run #{run_id}, {today.day} {today:%B %Y}, "
+    assert markdown.text.startswith(f"# No problems recorded on Lab\n\n{line}")
+    assert " UTC, 1 of 1 hosts have data.\n" in markdown.text and "Debian 12.5" in markdown.text
     assert (await client.get(f"/api/reports/{report_id}/pdf")).content.startswith(b"%PDF")
 
 

@@ -94,6 +94,12 @@ describe('OverviewBeta', () => {
     expect(await screen.findByRole('heading', { name: 'Nothing has been checked yet' })).toBeInTheDocument()
   })
 
+  it('keeps the setup wizard within reach', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'Run again' })).toHaveAttribute('href', '/setup')
+    expect(screen.getByText('Setup wizard')).toBeInTheDocument()
+  })
+
   it('switches on from the classic Overview and back', async () => {
     const sent = renderPage(PROBLEMS, false)
     await userEvent.click(await screen.findByRole('button', { name: 'Try the new Overview (beta)' }))

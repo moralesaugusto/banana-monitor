@@ -1,4 +1,4 @@
-Run #2. Scope: Office LAN.
+7 of 8 hosts have data.
 
 ## Main problems
 

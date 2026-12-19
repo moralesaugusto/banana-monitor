@@ -2,7 +2,7 @@
 renderer turns it into a report without any model, so a report is always available even when the
 Ollama host is down. The reporter agent reads the same snapshot and writes a narrative version."""
 
-import datetime
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db.session import Databases
 from app.domain.enums import AlertState, HealthStatus
-from app.domain.models import AiAgent, AlertStateRow, Device, HostFinding, Network, Service, utcnow
+from app.domain.models import AiAgent, AlertStateRow, Device, HostFinding, Network, Report, Service, utcnow
 
 
 def _fingerprint_text(fp: dict[str, Any] | None) -> str:
@@ -227,7 +227,8 @@ def compute_delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str
 
 
 def _cell(value: object) -> str:
-    return str(value if value not in (None, "") else "-").replace("|", "/")
+    # On one line: a line break, as in quoted log lines, would end the table.
+    return " ".join(str(value if value not in (None, "") else "-").split()).replace("|", "/")
 
 
 def _host(name: object, ip: object) -> str:
@@ -339,9 +340,9 @@ def snapshot_markdown(snapshot: dict[str, Any]) -> str:
             "|---|---|---|---|---|---|---|---|---|",
         ]
         lines += [
-            f"| {_cell(d['name'])} | {_cell(d['ip'])} | {_cell(d['type'])} | {_cell(d.get('os'))} | "
-            f"{_cell(d.get('updates'))} | {_cell(d['network'])} | {d['status']} | {len(d['services'])} | "
-            f"{_worst_severity(d)} |"
+            f"| {_cell(d['name'])} | {_cell(d['ip'])} | {_cell(d['type'])} | "
+            f"{_cell(d.get('os') or 'Not checked')} | {_cell(d.get('updates') or 'Not checked')} | "
+            f"{_cell(d['network'])} | {d['status']} | {len(d['services'])} | {_worst_severity(d)} |"
             for d in snapshot["devices"]
         ]
     else:
@@ -407,5 +408,13 @@ def snapshot_markdown(snapshot: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def default_title(now: datetime.datetime | None = None) -> str:
-    return f"Network report {(now or utcnow()).strftime('%Y-%m-%d %H:%M')}"
+def report_line(report: Report) -> str:
+    """When a report was made and by which run, for a file or a message; the app shows it in local time."""
+    when = f"{report.created_at.day} {report.created_at:%B %Y, %H:%M} UTC"
+    return f"Run #{report.run_id}, {when}" if report.run_id else when
+
+
+def exported_content(report: Report) -> str:
+    """The report with that line on top. A run report starts with its coverage, which completes the line."""
+    joint = ", " if re.match(r"\d+ of \d+ hosts have data\.", report.content) else "\n\n"
+    return f"{report_line(report)}{joint}{report.content}"

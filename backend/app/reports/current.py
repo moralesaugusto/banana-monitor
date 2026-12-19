@@ -27,7 +27,7 @@ from app.domain.models import (
     Service,
 )
 from app.llm.host_facts import EXACT_KINDS, SOURCE, hosts_read_inside
-from app.reports.builder import build_snapshot, default_title, snapshot_markdown
+from app.reports.builder import build_snapshot, snapshot_markdown
 from app.reports.problems import (
     LATER,
     LEVELS,
@@ -35,6 +35,7 @@ from app.reports.problems import (
     URGENT,
     group_problems,
     problems_markdown,
+    problems_title,
     sort_problems,
 )
 
@@ -257,7 +258,8 @@ async def save_snapshot_report(databases: Databases, source: str) -> Report:
     async with databases.app_session_factory() as session:
         problems = (await current_problems(session))["problems"]
         content = "\n".join([*problems_markdown(problems), "", snapshot_markdown(snapshot)]).lstrip()
-        report = Report(title=default_title(), source=source, content=content, snapshot=snapshot)
+        title = problems_title(problems, "all networks")
+        report = Report(title=title, source=source, content=content, snapshot=snapshot)
         session.add(report)
         await session.commit()
         await session.refresh(report)
