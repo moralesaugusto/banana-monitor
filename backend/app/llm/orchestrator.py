@@ -814,10 +814,20 @@ NOTHING_SAVED = (
 
 def _written_analysis(answer: str) -> str | None:
     """A small model sometimes answers with the analysis instead of passing it to save_report, which is
-    fine, or only claims that it saved one, which is not."""
+    fine, or only claims that it saved one, which is not. It may also type out the arguments of save_report
+    as JSON: the analysis is then their content."""
     fenced = re.search(r"```markdown\n(.*)```", answer, re.DOTALL)
     if fenced:
         return fenced[1].strip()
+    typed = re.sub(r"\A```(?:json)?\s*|\s*```\Z", "", answer.strip())
+    if typed.startswith("{"):
+        try:
+            arguments = json.loads(typed, strict=False)
+        except ValueError:
+            return None
+        arguments = arguments.get("arguments", arguments)
+        content = arguments.get("content") if isinstance(arguments, dict) else None
+        return (content.strip() or None) if isinstance(content, str) else None
     return answer if len(answer) >= MIN_ANALYSIS_CHARS else None
 
 

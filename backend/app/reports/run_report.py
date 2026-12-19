@@ -269,7 +269,7 @@ async def save_run_reports(
                     source="run",
                     scope=scope.name,
                     run_id=run_id,
-                    snapshot=scope.snapshot,
+                    snapshot={**scope.snapshot, "problem_count": len(scope.problems)},
                     content=_network_markdown(scope, delta, narrative if single else None, notes),
                 )
             )
@@ -282,6 +282,7 @@ async def save_run_reports(
                     source="run",
                     scope=ALL_NETWORKS,
                     run_id=run_id,
+                    snapshot={"problem_count": len(problems)},
                     content=_rollup_markdown(scopes, problems, narrative, notes),
                 )
             )

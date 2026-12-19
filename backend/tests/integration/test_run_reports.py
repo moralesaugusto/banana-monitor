@@ -220,6 +220,27 @@ async def test_a_finished_run_says_in_one_sentence_how_it_went(client: AsyncClie
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("networks", [1, 2])
+async def test_a_run_and_its_report_count_the_same_problems(client: AsyncClient, networks: int) -> None:
+    databases = get_databases()
+    run_id = await _run(databases, [])
+    for n in range(networks):
+        network = await _network(client, f"lan{n}", f"10.0.{n}.0/24")
+        for last in (1, 2):
+            await _device(client, f"h{n}{last}", f"10.0.{n}.{last}", network)
+            await _finding(databases, run_id, f"10.0.{n}.{last}", "vulnerability", "old ssh", "high")
+    report_ids = await save_run_reports(databases, run_id, await collect_scopes(databases, run_id), None, [])
+    async with databases.app_session_factory() as session:
+        (await session.get(AiRun, run_id)).status = "done"
+        await session.commit()
+
+    content = (await client.get(f"/api/reports/{report_ids[-1]}")).json()["content"]
+    run = (await client.get("/api/ai-mode/runs")).json()[0]
+    assert content.startswith("1 problem, 1 urgent")  # one finding, on several hosts
+    assert "found 1 problem" in run["result"]
+
+
+@pytest.mark.asyncio
 async def test_a_report_can_be_made_while_an_alert_is_active(client: AsyncClient) -> None:
     await _device(client, "backup", "10.0.0.1", await _network(client, "lan", "10.0.0.0/24"))
     device_id = (await client.get("/api/devices")).json()[0]["id"]

@@ -16,7 +16,13 @@ from app.domain.enums import DeviceType, HealthStatus
 from app.domain.models import AiRun, Base, Device, Network, Report, Site, utcnow
 from app.llm import schedule
 from app.llm.agent import create_run
-from app.llm.orchestrator import MAX_REPLY_TOKENS, REPLY_TOO_LONG, get_context, run_agent
+from app.llm.orchestrator import (
+    MAX_REPLY_TOKENS,
+    REPLY_TOO_LONG,
+    _written_analysis,
+    get_context,
+    run_agent,
+)
 from tests.fixtures.agent_team import seed_team_with_port_reviewer
 
 
@@ -447,6 +453,22 @@ async def test_the_reporters_written_answer_is_used_when_it_skips_save_report(
         reports = list(await session.scalars(select(Report)))
     assert "Patch d1 first." in reports[-1].content
     assert "```" not in reports[-1].content
+
+
+@pytest.mark.parametrize(
+    ("answer", "analysis"),
+    [
+        ('{"title": "T", "content": "Patch d1 first."}', "Patch d1 first."),
+        ('```json\n{"title": "T", "content": "Patch d1 first."}\n```', "Patch d1 first."),
+        ('{"name": "save_report", "arguments": {"content": "Patch d1 first."}}', "Patch d1 first."),
+        ('{"title": "T", "content": "Line one.\nLine two."}', "Line one.\nLine two."),
+        ('{"title": "T", "content": "cut off' + "x" * 300, None),
+        ('{"title": "T"}', None),
+        ("Saved.", None),
+    ],
+)
+def test_typed_out_save_report_arguments_never_reach_the_reader(answer: str, analysis: str | None) -> None:
+    assert _written_analysis(answer) == analysis
 
 
 async def test_an_inspector_sees_what_it_already_concluded_in_the_same_run(

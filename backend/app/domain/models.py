@@ -809,7 +809,8 @@ class Report(Base):
     snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     """The build_snapshot() result current when this report was saved, from whichever path saved it -
     manual, Telegram or an agent. Lets a later report's get_status_delta tool show what changed since
-    this one, regardless of which report was last."""
+    this one, regardless of which report was last. A run's reports add `problem_count`; its roll-up has
+    nothing else."""
     run_id: Mapped[int | None] = mapped_column(default=None, index=True)
     """The AI Mode run that produced this report, for the per-network reports assembled when a run ends."""
     scope: Mapped[str | None] = mapped_column(default=None)

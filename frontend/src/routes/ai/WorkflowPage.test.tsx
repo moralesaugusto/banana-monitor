@@ -230,7 +230,7 @@ describe('WorkflowPage', () => {
     expect(screen.getByText(/are invented/)).toBeInTheDocument()
     const position = screen.getByLabelText('Position in the replay')
     fireEvent.change(position, { target: { value: position.getAttribute('max') } })
-    expect(await screen.findByText('Checked 8 devices, found 6 problems.')).toBeInTheDocument()
+    expect(await screen.findByText('Checked 8 devices, found 7 problems.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Read its report' })).toHaveAttribute('href', '/reports?example=1')
     await userEvent.click(screen.getByRole('button', { name: 'Close the replay' }))
     expect(await screen.findByRole('button', { name: 'Watch an example' })).toBeInTheDocument()

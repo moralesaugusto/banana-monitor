@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 import uvicorn
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 
 from app.db.session import get_databases
 from app.domain.models import Service
@@ -96,3 +96,24 @@ async def test_rescan_rechecks_the_service_and_reports_its_new_status(
 
     with patch("app.api.routes.devices.rescan_device", AsyncMock(return_value=0)):
         assert (await client.post(f"/api/devices/{device['id']}/rescan")).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "expected", "up", "note"),
+    [
+        (200, None, True, None),
+        (404, None, True, "Responding, with status code 404"),
+        (401, None, True, "Responding, with status code 401"),
+        (503, None, False, "unexpected status code 503"),
+        (404, 200, False, "unexpected status code 404"),
+        (404, 404, True, None),
+    ],
+)
+async def test_a_web_server_that_answers_is_up(
+    status: int, expected: int | None, up: bool, note: str | None
+) -> None:
+    config = {"url": "http://10.0.0.1", "expected_status": expected}
+    with patch.object(HttpTcpPlugin, "_get", AsyncMock(return_value=Response(status))):
+        result = await HttpTcpPlugin().poll(config, None, TARGET)
+    assert (result.success, result.error_message) == (up, note)

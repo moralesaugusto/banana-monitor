@@ -70,7 +70,7 @@ const message = (id: number, second: number, sender: string, topic: string, to: 
 export const EXAMPLE_RUN = {
   started_at: at(0),
   finished_at: at(386),
-  result: 'Checked 8 devices, found 6 problems.',
+  result: 'Checked 8 devices, found 7 problems.',
   steps,
   messages: [
     message(1, 19, 'human', 'task.discoverer', ['discoverer']),

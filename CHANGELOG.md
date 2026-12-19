@@ -7,9 +7,10 @@ What changed in each release, in short. The newest is first.
 - New: Banana reads Windows hosts itself when a run starts, over WinRM, as it already did for Linux: version, pending updates, memory, disks and pending restart.
 - New: it reports a Windows version that no longer gets security updates (Home and Pro), antivirus real-time protection that is off, and Remote Desktop without Network Level Authentication.
 - Reports have a clearer title, "AI Network Findings Report: Home". The number of problems, and how many are urgent, is on the line below.
-- The AI Workflow works on a phone: the agents stand in one column at a readable size, and the page scrolls with a finger.
-- The Agents list fits a phone, and an agent opens on its own with a link back to the list.
+- The AI Workflow and the Agents list fit a phone, at a readable size.
 - Fixed: a Windows host that also answers on SSH was only tried over SSH, so reports left it out or had wrong facts about it.
+- Fixed: a report could show its analysis as raw JSON, and a run and its report could give a different number of problems.
+- Fixed: a web server that answered with 404 or asked for a login was reported as "does not answer".
 
 ## [1.8.7] - 2026-12-19
 

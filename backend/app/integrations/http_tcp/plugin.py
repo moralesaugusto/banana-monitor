@@ -106,12 +106,19 @@ class HttpTcpPlugin:
         if cfg.expected_status is not None:
             success = response.status_code == cfg.expected_status
         else:
-            success = 200 <= response.status_code < 400
+            # "Not found" or "sign in first" is an answer: the server runs. Only its own errors count as down.
+            success = response.status_code < 500
 
-        error = None if success else f"unexpected status code {response.status_code}"
-        if success and untrusted:
-            error = f"Responding, but the certificate is not trusted ({_certificate_reason(untrusted)})"
-        return PollResult(success=success, latency_ms=latency_ms, error_message=error)
+        if not success:
+            error = f"unexpected status code {response.status_code}"
+            return PollResult(success=False, latency_ms=latency_ms, error_message=error)
+        notes = []
+        if cfg.expected_status is None and response.status_code >= 400:
+            notes.append(f"with status code {response.status_code}")
+        if untrusted:
+            notes.append(f"but the certificate is not trusted ({_certificate_reason(untrusted)})")
+        note = f"Responding, {', '.join(notes)}" if notes else None
+        return PollResult(success=True, latency_ms=latency_ms, error_message=note)
 
     async def _get(self, cfg: HttpTcpConfig, verify: bool) -> httpx.Response:
         async with httpx.AsyncClient(timeout=cfg.timeout_seconds, verify=verify) as client:

@@ -73,4 +73,11 @@ async def run_results(session: AsyncSession, runs: Sequence[AiRun]) -> dict[int,
         select(Report.run_id, func.max(Report.id)).where(Report.run_id.in_(ids)).group_by(Report.run_id)
     )
     reports = {run_id: report_id for run_id, report_id in report_rows.all()}
+    # A report groups the same finding on several hosts and adds what monitoring saw; say its number.
+    counts = await session.execute(
+        select(Report.run_id, Report.snapshot["problem_count"].as_integer()).where(
+            Report.id.in_(reports.values())
+        )
+    )
+    problems |= {run_id: count for run_id, count in counts.all() if count is not None}
     return {r.id: (_sentence(r, len(checked[r.id]), problems[r.id]), reports.get(r.id)) for r in finished}
