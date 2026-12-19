@@ -15,7 +15,8 @@ from app.background import spawn
 from app.db.session import Databases
 from app.domain.models import Report, TelegramConfig
 from app.logging_setup import get_logger
-from app.reports.builder import build_snapshot, default_title, snapshot_markdown
+from app.reports.builder import build_snapshot
+from app.reports.current import save_snapshot_report
 from app.reports.pdf import markdown_to_pdf
 from app.telegram import client
 from app.telegram.connection import Connection, load_connection
@@ -33,18 +34,6 @@ HELP = (
     "/report ai - the reporter agent writes one (sent here when ready)\n"
     "/help - this text"
 )
-
-
-async def _save_snapshot_report(databases: Databases, source: str) -> Report:
-    snapshot = await build_snapshot(databases)
-    async with databases.app_session_factory() as session:
-        report = Report(
-            title=default_title(), source=source, content=snapshot_markdown(snapshot), snapshot=snapshot
-        )
-        session.add(report)
-        await session.commit()
-        await session.refresh(report)
-        return report
 
 
 async def send_report(connection: Connection, chat_id: int, report: Report) -> None:
@@ -156,7 +145,7 @@ async def handle_message(databases: Databases, connection: Connection, chat_id: 
     elif command == "/report" and argument.strip().lower() == "ai":
         await client.send_message(connection.token, chat_id, await _start_ai_report(databases))
     elif command == "/report":
-        await send_report(connection, chat_id, await _save_snapshot_report(databases, "telegram"))
+        await send_report(connection, chat_id, await save_snapshot_report(databases, "telegram"))
     else:
         await client.call(connection.token, "sendChatAction", data={"chat_id": chat_id, "action": "typing"})
         await client.send_message(connection.token, chat_id, await _ask_assistant(databases, text))

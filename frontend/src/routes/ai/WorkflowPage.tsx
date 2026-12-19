@@ -1,17 +1,21 @@
 import '@xyflow/react/dist/style.css'
 import {
   Background,
+  BaseEdge,
   Controls,
   type Edge,
+  type EdgeProps,
+  getBezierPath,
   Handle,
   MarkerType,
   type Node,
   type NodeProps,
   Position,
   ReactFlow,
+  type ReactFlowInstance,
   useNodesState,
 } from '@xyflow/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   type Agent,
@@ -21,6 +25,7 @@ import {
   agentLabel,
   useAgentControl,
   useAgents,
+  useAiRun,
   useAiStatus,
   useBusEvents,
   useMessages,
@@ -28,60 +33,73 @@ import {
   useUpdateSchedule,
 } from '../../api/aiMode'
 import { PageHeader } from '../../components/PageHeader'
-import { formatPause } from '../../lib/format'
+import { useOverviewProblems } from '../../api/overview'
+import { formatDuration, formatPause } from '../../lib/format'
+import { caption, describeStep, lastChange, MOVING_MS, PLATFORM, replayTimeline, type Stage, stageAt, stageEvents } from '../../lib/stage'
 import { workflowEdges } from '../../lib/workflow'
 import { RunStatusPanel, StateBadge } from './AgentStatus'
 
-const SCHEDULE_NODE = 'schedule'
-const COLUMN = 320
-const ROW = 210
-/** Above this many agents in one BFS layer, alternate rows get an extra half-column offset so boxes
- * don't read as one undifferentiated stack - a light layout tweak, not a real graph-layout algorithm. */
-const CROWDED_LAYER = 4
-/** A message counts as "flowing" on its edge for this long after delivery - long enough to see the
- * animation at the page's 3s poll interval, short enough that it reads as "just happened". */
-const FLOW_WINDOW_MS = 4_000
+const COLUMN = 405
+const ROW = 250
 
 const ACTIVITY_LABEL: Record<Exclude<AgentActivity, null>, string> = {
-  llm: 'Waiting on model reply',
-  tool: 'Running tool call(s)',
-  held: 'Held for approval',
-}
-
-const ACTIVITY_RING: Record<Exclude<AgentActivity, null>, string> = {
-  llm: 'ring-2 ring-emerald-500/60 animate-pulse',
-  tool: 'ring-2 ring-sky-500/60',
-  held: 'ring-2 ring-amber-500/70',
+  llm: 'Asking the model what to do next',
+  tool: 'Running its tools',
+  held: 'Waiting for your approval',
 }
 
 interface AgentNodeData extends Record<string, unknown> {
   agent: Agent
   state: AgentStateName
-  activity: AgentActivity
   queued: number
   aiEnabled: boolean
+  /** What it is doing right now, when it is working. */
+  doing: string | null
+  /** What it did in the last run, shown while nothing runs. */
+  did: string | null
+  toolCalls: number
+  /** On the big screen and in a replay the switches are left out. */
+  showOnly: boolean
 }
 
-interface ScheduleNodeData extends Record<string, unknown> {
+interface PlatformNodeData extends Record<string, unknown> {
   status: AiStatus
+  doing: string | null
+  did: string | null
+  showOnly: boolean
 }
 
-type FlowNode = Node<AgentNodeData, 'agent'> | Node<ScheduleNodeData, 'schedule'>
+type FlowNode = Node<AgentNodeData, 'agent'> | Node<PlatformNodeData, 'platform'>
+
+const NODE = 'w-72 rounded-card border p-4 transition-colors duration-300'
+/** Equal boxes when nothing in them can be clicked. */
+const NODE_SHOWN = 'h-46'
+const NODE_IDLE = 'border-line-strong bg-surface text-fg'
+const NODE_WORKING = 'border-banana bg-banana text-on-banana'
+
+/** What the agent is doing, or did: two lines are always reserved so the boxes keep their size. */
+function Activity({ doing, did }: { doing: string | null; did: string | null }) {
+  return (
+    <p
+      className={`mt-2 line-clamp-2 min-h-10 break-words text-sm leading-5 ${doing ? 'font-medium' : 'text-fg-muted'}`}
+      data-testid="agent-activity"
+    >
+      {doing ?? did}
+    </p>
+  )
+}
 
 const buttonClasses = 'nodrag rounded-control border px-2 py-1 text-xs font-medium disabled:opacity-50'
 
 function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
-  const { agent, state, activity, queued, aiEnabled } = data
+  const { agent, state, queued, aiEnabled, doing, did, toolCalls, showOnly } = data
   const update = useUpdateAgentWorkflow()
   const control = useAgentControl()
   const navigate = useNavigate()
   const running = state === 'working' || state === 'waiting' || state === 'paused'
-  const ring = !agent.enabled ? '' : activity ? ACTIVITY_RING[activity] : ''
   return (
     <div
-      className={`w-64 rounded-card border bg-surface p-3 text-fg shadow-sm ${
-        agent.enabled ? 'border-line' : 'border-dashed border-line opacity-60'
-      } ${ring}`}
+      className={`${NODE} ${showOnly ? NODE_SHOWN : ''} ${doing ? NODE_WORKING : agent.enabled ? NODE_IDLE : `${NODE_IDLE} border-dashed opacity-60`}`}
     >
       <Handle type="target" position={Position.Left} />
       <div className="flex items-start justify-between gap-2">
@@ -95,10 +113,10 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
             if (e.key === 'Enter' || e.key === ' ') navigate(`/ai/agents/${agent.name}/edit`)
           }}
         >
-          <div className="truncate text-sm font-semibold hover:underline">{agentLabel(agent)}</div>
-          <div className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{agent.role || 'No role set'}</div>
+          <div className="text-base font-semibold leading-snug hover:underline">{agentLabel(agent)}</div>
+          <div className={`mt-0.5 line-clamp-2 text-xs ${doing ? '' : 'text-fg-muted'}`}>{agent.role || 'No role set'}</div>
         </div>
-        <label
+        {!showOnly && <label
           className="nodrag flex shrink-0 cursor-pointer items-center gap-1 text-xs"
           title="Inactive agents take no part in runs."
           onClick={(e) => e.stopPropagation()}
@@ -112,14 +130,22 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
             onChange={(e) => update.mutate({ id: agent.id, enabled: e.target.checked })}
           />
           Active
-        </label>
+        </label>}
       </div>
+      <Activity doing={doing} did={did} />
+      {showOnly ? (
+        toolCalls > 0 && (
+          <p className={`mt-2 text-xs ${doing ? '' : 'text-fg-muted'}`}>
+            {toolCalls} tool call{toolCalls === 1 ? '' : 's'}
+          </p>
+        )
+      ) : (
       <div className="mt-2 flex items-center justify-between gap-2">
-        <StateBadge state={state} queued={queued} />
+        {doing ? <span className="text-xs">{queued > 0 ? `${queued} more waiting` : 'Working'}</span> : <StateBadge state={state} queued={queued} />}
         {running ? (
           <button
             type="button"
-            className={`${buttonClasses} border-red-500/50 text-red-600 hover:bg-red-500/10`}
+            className={`${buttonClasses} ${doing ? 'border-on-banana/40 hover:bg-on-banana/10' : 'border-red-500/50 text-red-600 hover:bg-red-500/10'}`}
             disabled={control.stop.isPending}
             onClick={(e) => {
               e.stopPropagation()
@@ -143,10 +169,6 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
           </button>
         )}
       </div>
-      {activity && (
-        <div className="mt-1 text-[11px] text-fg-muted" data-testid="agent-activity">
-          {ACTIVITY_LABEL[activity]}
-        </div>
       )}
       {(control.start.isError || control.stop.isError) && (
         <p className="mt-1 text-xs text-red-600">{(control.start.error ?? control.stop.error)?.message}</p>
@@ -156,17 +178,23 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData, 'agent'>>) {
   )
 }
 
-function ScheduleNode({ data }: NodeProps<Node<ScheduleNodeData, 'schedule'>>) {
+function PlatformNode({ data }: NodeProps<Node<PlatformNodeData, 'platform'>>) {
+  const { doing, did, showOnly } = data
   const { schedule } = data.status
   const update = useUpdateSchedule()
   const [invalid, setInvalid] = useState(false)
   return (
-    <div className={`w-64 rounded-card border border-accent bg-surface p-3 text-fg shadow-sm ${schedule.schedule_enabled ? '' : 'opacity-70'}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="text-sm font-semibold">Loop trigger</div>
-          <div className="mt-0.5 text-xs text-fg-muted">Starts the agents for you: a run ends, it waits for the pause, then starts the next. Runs never overlap.</div>
-        </div>
+    <div className={`${NODE} ${showOnly ? NODE_SHOWN : ''} ${doing ? NODE_WORKING : NODE_IDLE}`}>
+      <div className="text-base font-semibold leading-snug">Banana</div>
+      <div className={`mt-0.5 text-xs ${doing ? '' : 'text-fg-muted'}`}>
+        Starts the run and reads what it can read exactly, without a model
+      </div>
+      <Activity doing={doing} did={did} />
+      <Handle type="source" position={Position.Right} />
+      {showOnly ? null : (
+      <div className="mt-2 border-t border-current/15 pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium">Repeat the run</span>
         <label className="nodrag flex cursor-pointer items-center gap-1 text-xs">
           <input
             type="checkbox"
@@ -197,182 +225,331 @@ function ScheduleNode({ data }: NodeProps<Node<ScheduleNodeData, 'schedule'>>) {
           }}
         />
       </label>
-      <p className="mt-1 text-xs text-fg-muted">Waits {formatPause(schedule.schedule_interval_seconds)} after a run ends.</p>
       {invalid && <p className="mt-1 text-xs text-red-600">30 to 604800 seconds</p>}
       {update.isError && <p className="mt-1 text-xs text-red-600">{update.error.message}</p>}
-      <p className="mt-2 text-xs text-fg-muted">
+      <p className="mt-1 text-xs opacity-75">
         {!schedule.schedule_enabled
           ? 'Off: agents only run when you start them.'
           : schedule.next_run_at
-            ? `Next run at ${new Date(schedule.next_run_at).toLocaleTimeString()}`
+            ? `Next run at ${new Date(schedule.next_run_at).toLocaleTimeString()}, ${formatPause(schedule.schedule_interval_seconds)} after the last one.`
             : 'A run is in progress.'}
       </p>
-      <Handle type="source" position={Position.Right} />
+      </div>
+      )}
     </div>
   )
 }
 
-const nodeTypes = { agent: AgentNode, schedule: ScheduleNode }
+/** An arrow between two agents. A message is a yellow dot that travels along it once. */
+function MessageEdge({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, style, label, labelStyle, labelBgStyle, data }: EdgeProps) {
+  const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })
+  const message = data?.message as number | undefined
+  return (
+    <>
+      <BaseEdge path={path} markerEnd={markerEnd} style={style} label={label} labelX={labelX} labelY={labelY} labelStyle={labelStyle} labelBgStyle={labelBgStyle} />
+      {message !== undefined && (
+        <circle
+          key={message}
+          r={9}
+          className="stage-message fill-banana stroke-on-banana"
+          style={{ offsetPath: `path("${path}")`, animationDuration: `${MOVING_MS}ms` }}
+          data-testid="moving-message"
+        />
+      )}
+    </>
+  )
+}
 
-function defaultPositions(agents: Agent[], entry: string, edges: { from: string; to: string }[]) {
-  const layer = new Map<string, number>([[entry, 0]])
-  for (let pass = 0; pass < agents.length; pass++) {
-    for (const e of edges) {
-      const from = layer.get(e.from)
-      if (from !== undefined && !layer.has(e.to)) layer.set(e.to, from + 1)
-    }
+const nodeTypes = { agent: AgentNode, platform: PlatformNode }
+const edgeTypes = { message: MessageEdge }
+
+/** Left to right by who waits for whom: an agent stands one column after the last agent it hears from, so the
+ * reporter comes after the inspectors. Each column is centred; agents outside the flow go below the start. */
+export function defaultPositions(agents: Agent[], entry: string, edges: { from: string; to: string }[]) {
+  const column = new Map<string, number>()
+  const visit = (name: string, depth: number, path: string[]) => {
+    if (path.includes(name)) return // agents may answer each other
+    if (depth > (column.get(name) ?? 0)) column.set(name, depth)
+    for (const e of edges) if (e.from === name) visit(e.to, depth + 1, [...path, name])
   }
-  const lastLayer = Math.max(0, ...layer.values())
-  const layerSize = new Map<number, number>()
-  for (const a of agents) {
-    const l = layer.get(a.name) ?? lastLayer + 1
-    layerSize.set(l, (layerSize.get(l) ?? 0) + 1)
+  visit(entry, 1, [])
+  const positions = new Map<string, { x: number; y: number }>([[PLATFORM, { x: 0, y: 0 }]])
+  for (const c of new Set(column.values())) {
+    const members = agents.filter((a) => column.get(a.name) === c)
+    members.forEach((a, row) => positions.set(a.name, { x: c * COLUMN, y: (row - (members.length - 1) / 2) * ROW * 1.2 }))
   }
-  const rows = new Map<number, number>()
-  const positions = new Map<string, { x: number; y: number }>()
-  for (const a of agents) {
-    const l = layer.get(a.name) ?? lastLayer + 1
-    const row = rows.get(l) ?? 0
-    rows.set(l, row + 1)
-    const crowded = (layerSize.get(l) ?? 0) > CROWDED_LAYER
-    const x = (l + 1) * COLUMN + (crowded && row % 2 === 1 ? COLUMN / 2 : 0)
-    positions.set(a.name, { x, y: row * ROW })
-  }
+  agents
+    .filter((a) => !column.has(a.name))
+    .forEach((a, row) => positions.set(a.name, { x: 0, y: (row + 1) * ROW + 40 }))
   return positions
 }
 
-function WorkflowLegend() {
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
-      <span className="font-medium text-fg">Legend:</span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-3 w-3 rounded border-2 border-emerald-500/60" /> waiting on the model
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-3 w-3 rounded border-2 border-sky-500/60" /> running a tool call
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-3 w-3 rounded border-2 border-amber-500/70" /> held for approval
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="h-3 w-3 rounded border-2 border-dashed border-line opacity-60" /> disabled, or the
-        link is to a disabled agent
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <svg width="18" height="8" className="shrink-0"><line x1="0" y1="4" x2="18" y2="4" stroke="var(--color-accent)" strokeWidth="2" /></svg>
-        a message is moving along this edge
-      </span>
-    </div>
+/** The last finished run on a short clock, loaded only when someone asks for it. */
+function useReplay(runId: number | undefined) {
+  const [on, setOn] = useState(false)
+  const [now, setNow] = useState(0)
+  const { data: run, error: runError } = useAiRun(on ? runId : undefined)
+  const { data: messages, error: messagesError } = useMessages(on ? runId : undefined)
+  const timeline = useMemo(
+    () => (on && run && messages ? replayTimeline(stageEvents(run.steps, messages)) : null),
+    [on, run, messages],
   )
+  const playing = timeline !== null && now < timeline.length
+  useEffect(() => {
+    if (!playing) return
+    let last = performance.now()
+    const id = setInterval(() => {
+      const t = performance.now()
+      const passed = t - last
+      last = t
+      setNow((n) => n + passed)
+    }, 100)
+    return () => clearInterval(id)
+  }, [playing])
+  return {
+    on,
+    run,
+    timeline,
+    now,
+    error: runError ?? messagesError,
+    seek: setNow,
+    start: () => {
+      setNow(0)
+      setOn(true)
+    },
+    stop: () => setOn(false),
+  }
 }
+
+/** Full screen is the browser's own; Escape leaves it, so the state follows the browser. */
+function useFullScreen() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    const follow = () => setFull(document.fullscreenElement !== null && document.fullscreenElement === ref.current)
+    document.addEventListener('fullscreenchange', follow)
+    return () => document.removeEventListener('fullscreenchange', follow)
+  }, [])
+  const toggle = () => (full ? document.exitFullscreen() : ref.current?.requestFullscreen())
+  return { ref, full, toggle }
+}
+
+const stageButton =
+  'rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm font-medium text-fg hover:bg-fg-subtle/10 disabled:opacity-50'
 
 export function WorkflowPage() {
   useBusEvents()
   const { list } = useAgents()
   const { data: status } = useAiStatus()
-  const { data: recentMessages } = useMessages(status?.run?.id)
+  const { data: liveMessages } = useMessages(status?.run?.id)
+  const { data: overview } = useOverviewProblems()
   const update = useUpdateAgentWorkflow()
+  const { ref, full, toggle } = useFullScreen()
+  const lastRun = status?.run ? undefined : status?.last_run
+  const replay = useReplay(lastRun?.id)
+  const replaying = replay.on && !status?.run
   const agents = useMemo(() => list.data ?? [], [list.data])
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
-
+  const [flow, setFlow] = useState<ReactFlowInstance<FlowNode> | null>(null)
   const edgeSpecs = useMemo(() => workflowEdges(agents), [agents])
+  const label = useCallback(
+    (name: string) => {
+      const agent = agents.find((a) => a.name === name)
+      return agent ? agentLabel(agent) : name === PLATFORM ? 'Banana' : name
+    },
+    [agents],
+  )
 
+  const moment = replay.timeline ? lastChange(replay.timeline.events, replay.now) : 0
+  const stage: Stage = useMemo(() => {
+    if (replaying) return stageAt(replay.timeline?.events ?? [], moment)
+    if (!status?.run) return { doing: {}, toolCalls: {}, moving: [], lastMessage: null }
+    // Live, the newest message is the one on its way; the server's clock may differ from this one.
+    const { lastMessage } = stageAt(stageEvents([], liveMessages ?? []), Infinity)
+    const newest = Math.max(0, ...(liveMessages ?? []).map((m) => m.id))
+    const moving = lastMessage ? lastMessage.to.map((to) => ({ id: newest, from: lastMessage.from, to })) : []
+    const doing: Record<string, string> = {}
+    for (const a of status.agents) {
+      if (a.state !== 'working') continue
+      doing[a.name] = a.doing
+        ? describeStep({ kind: 'tool', name: a.doing.tool, request: a.doing.request })
+        : a.activity
+          ? ACTIVITY_LABEL[a.activity]
+          : 'Reading a message'
+    }
+    // Banana reads its facts before the first message goes out.
+    if (liveMessages?.length === 0) doing[PLATFORM] = 'Reading the hosts it can log in to'
+    return { doing, toolCalls: {}, moving, lastMessage }
+  }, [replaying, replay.timeline, moment, liveMessages, status])
+
+  const showOnly = full || replaying
   useEffect(() => {
     if (!status || agents.length === 0) return // the view is fitted once, to the first nodes drawn
     const defaults = defaultPositions(agents, status.schedule.schedule_entry_agent, edgeSpecs)
+    const idle = !status.run && !replaying
+    const connected = new Set([status.schedule.schedule_entry_agent, ...edgeSpecs.flatMap((e) => [e.from, e.to])])
+    const did = (name: string) => (idle ? (overview?.agents.find((a) => a.name === name)?.did ?? null) : null)
     setNodes((previous) => {
-      const old = new Map(previous.map((n) => [n.id, n.position]))
+      // Each box keeps its measured size; without it React Flow draws the box and its arrows from scratch.
+      const old = new Map(previous.map((n) => [n.id, n]))
       const built: FlowNode[] = agents.map((agent) => {
         const live = status.agents.find((s) => s.name === agent.name)
         const saved = agent.workflow_x != null && agent.workflow_y != null ? { x: agent.workflow_x, y: agent.workflow_y } : null
         return {
+          measured: old.get(agent.name)?.measured,
           id: agent.name,
           type: 'agent',
-          position: old.get(agent.name) ?? saved ?? defaults.get(agent.name) ?? { x: 0, y: 0 },
+          // Nobody talks to it, so there is nothing to show.
+          hidden: showOnly && !connected.has(agent.name),
+          position: old.get(agent.name)?.position ?? saved ?? defaults.get(agent.name) ?? { x: 0, y: 0 },
           data: {
             agent,
             state: live?.state ?? 'stopped',
-            activity: live?.activity ?? null,
             queued: live?.queued ?? 0,
             aiEnabled: status.ai_enabled,
+            doing: stage.doing[agent.name] ?? null,
+            did: did(agent.name),
+            toolCalls: stage.toolCalls[agent.name] ?? 0,
+            showOnly,
           },
         }
       })
       built.push({
-        id: SCHEDULE_NODE,
-        type: 'schedule',
-        position: old.get(SCHEDULE_NODE) ?? { x: 0, y: 0 },
-        data: { status },
+        measured: old.get(PLATFORM)?.measured,
+        id: PLATFORM,
+        type: 'platform',
+        position: old.get(PLATFORM)?.position ?? { x: 0, y: 0 },
+        data: { status, doing: stage.doing[PLATFORM] ?? null, did: did(PLATFORM), showOnly },
       })
       return built
     })
-  }, [agents, status, edgeSpecs, setNodes])
+  }, [agents, status, edgeSpecs, setNodes, stage, overview, replaying, showOnly])
+
+  // The boxes change size with their switches, and the canvas with the screen.
+  useEffect(() => {
+    if (!flow) return
+    const id = setTimeout(() => flow.fitView({ padding: 0.12, duration: 300 }), 150)
+    return () => clearTimeout(id)
+  }, [flow, full, showOnly])
 
   const edges: Edge[] = useMemo(() => {
-    const byName = new Map(agents.map((a) => [a.name, a]))
-    const queued = new Map(status?.agents.map((s) => [s.name, s.queued]))
-    const now = Date.now()
-    const recentlyFlowing = new Set(
-      (recentMessages ?? [])
-        .filter((m) => now - new Date(m.ts).getTime() < FLOW_WINDOW_MS)
-        .flatMap((m) => m.deliveries.map((d) => `${m.sender}>${d.recipient}`)),
-    )
-    const flow: Edge[] = edgeSpecs.map((e) => {
-      const active = byName.get(e.from)?.enabled && byName.get(e.to)?.enabled
-      const id = `${e.from}>${e.to}`
+    const enabled = new Set(agents.filter((a) => a.enabled).map((a) => a.name))
+    const specs = edgeSpecs.map((e) => ({ ...e, active: enabled.has(e.from) && enabled.has(e.to) }))
+    if (status) {
+      specs.push({ from: PLATFORM, to: status.schedule.schedule_entry_agent, topic: '', active: true })
+    }
+    return specs.map((e) => {
+      const message = stage.moving.find((m) => m.from === e.from && m.to === e.to)?.id
       return {
-        id,
+        id: `${e.from}>${e.to}`,
+        type: 'message',
         source: e.from,
         target: e.to,
-        label: e.topic,
-        animated: recentlyFlowing.has(id) || (queued.get(e.to) ?? 0) > 0,
+        label: showOnly ? undefined : e.topic || undefined,
+        data: { message },
         markerEnd: { type: MarkerType.ArrowClosed },
-        style: { stroke: 'var(--color-fg-muted)', strokeDasharray: active ? undefined : '4 4', opacity: active ? 1 : 0.4 },
-        labelStyle: { fontSize: 10, fill: 'var(--color-fg-muted)' },
+        style: {
+          stroke: message === undefined ? 'var(--color-fg-subtle)' : 'var(--color-banana)',
+          strokeWidth: message === undefined ? 1.5 : 3,
+          strokeDasharray: e.active ? undefined : '4 4',
+          opacity: e.active ? 1 : 0.4,
+        },
+        labelStyle: { fontSize: 11, fill: 'var(--color-fg-muted)' },
         labelBgStyle: { fill: 'var(--color-surface)' },
       }
     })
-    if (status) {
-      flow.push({
-        id: 'loop>entry',
-        source: SCHEDULE_NODE,
-        target: status.schedule.schedule_entry_agent,
-        markerEnd: { type: MarkerType.ArrowClosed },
-        animated: status.schedule.schedule_enabled && !!status.run,
-        style: { stroke: 'var(--color-accent)', opacity: status.schedule.schedule_enabled ? 1 : 0.4 },
-      })
-    }
-    return flow
-  }, [agents, edgeSpecs, status, recentMessages])
+  }, [agents, edgeSpecs, status, stage, showOnly])
+
+  const replayOver = replay.timeline !== null && replay.now >= replay.timeline.length
+  const said = caption(stage, label)
+  let line = 'Nothing is running. Start a run above, or replay the last one.'
+  if (replaying) {
+    if (replay.error) line = `The run could not be loaded: ${replay.error.message}`
+    else if (!replay.timeline) line = 'Loading the run…'
+    else line = replayOver ? (lastRun?.result ?? 'The run ended.') : said
+  } else if (status?.run) line = status.run.paused ? 'The run is paused.' : said || 'The run is starting.'
+  else if (!lastRun) line = 'Nothing has run yet. Start a run above and watch the agents work here.'
 
   return (
     <div>
       <PageHeader
         actions={<Link className="text-sm text-accent-strong hover:underline" to="/ai/bus">Message routing</Link>}
         title="AI Workflow"
-        description="Each box is an agent. Arrows follow the topics one agent publishes and another subscribes to, so a connected agent reacts on its own when the one before it finishes. Switch an agent off to leave it out of runs, run one by itself with Run, or turn on the loop trigger to repeat the first agent with a pause between runs. Drag boxes to arrange them; positions are saved."
+        description="Each box is an agent, and turns yellow while it works. Arrows show who hears from whom: when an agent finishes, its answer travels to the next ones and wakes them up. Drag the boxes to arrange them."
       />
       <RunStatusPanel />
-      <WorkflowLegend />
-      <div className="mt-2 h-[32rem] overflow-hidden rounded-card border border-line bg-surface" data-testid="workflow-canvas">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onNodeDragStop={(_, node) => {
-            if (node.id === SCHEDULE_NODE) return
-            const agent = agents.find((a) => a.name === node.id)
-            if (agent) update.mutate({ id: agent.id, workflow_x: node.position.x, workflow_y: node.position.y })
-          }}
-          nodesConnectable={false}
-          fitView
-          fitViewOptions={{ padding: 0.2 }}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background />
-          <Controls showInteractive={false} />
-        </ReactFlow>
+      <div
+        ref={ref}
+        className={`mt-4 flex flex-col overflow-hidden bg-canvas ${full ? 'h-full' : 'h-[min(78vh,46rem)] min-h-[28rem] rounded-card border border-line'}`}
+        data-testid="workflow-canvas"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pt-4">
+          <p className={full ? 'text-2xl font-semibold' : 'font-semibold'}>
+            {replaying && lastRun
+              ? `Replay of run #${lastRun.id}`
+              : status?.run
+                ? `Run #${status.run.id}, live`
+                : 'Your agents'}
+            {replaying && replay.run?.finished_at && (
+              <span className="block text-sm font-normal text-fg-muted">
+                It took {formatDuration(new Date(replay.run.finished_at).getTime() - new Date(replay.run.started_at).getTime())}; waiting times are shortened.
+              </span>
+            )}
+          </p>
+          <div className="flex gap-2">
+            {lastRun?.finished_at && (
+              <button type="button" className={stageButton} onClick={replaying && !replayOver ? replay.stop : replay.start}>
+                {!replaying ? 'Replay the last run' : replayOver ? 'Replay again' : 'Stop the replay'}
+              </button>
+            )}
+            {replaying && replayOver && (
+              <button type="button" className={stageButton} onClick={replay.stop}>
+                Close the replay
+              </button>
+            )}
+            <button type="button" className={stageButton} onClick={toggle}>
+              {full ? 'Leave full screen' : 'Full screen'}
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onInit={setFlow}
+            onNodesChange={onNodesChange}
+            onNodeDragStop={(_, node) => {
+              const agent = agents.find((a) => a.name === node.id)
+              if (agent) update.mutate({ id: agent.id, workflow_x: node.position.x, workflow_y: node.position.y })
+            }}
+            nodesConnectable={false}
+            fitView
+            fitViewOptions={{ padding: 0.12 }}
+            minZoom={0.2}
+            proOptions={{ hideAttribution: true }}
+          >
+            {!full && <Background />}
+            {!full && <Controls showInteractive={false} />}
+          </ReactFlow>
+        </div>
+        <div className="border-t border-line px-5 py-4">
+          <p className={`min-h-7 ${full ? 'text-2xl font-medium' : 'text-base'}`} aria-live="polite">
+            {line}
+          </p>
+          {replaying && replay.timeline && (
+            <input
+              type="range"
+              aria-label="Position in the replay"
+              className="mt-2 w-full accent-banana"
+              min={0}
+              max={replay.timeline.length}
+              value={Math.min(replay.now, replay.timeline.length)}
+              onChange={(e) => replay.seek(Number(e.target.value))}
+            />
+          )}
+        </div>
       </div>
     </div>
   )

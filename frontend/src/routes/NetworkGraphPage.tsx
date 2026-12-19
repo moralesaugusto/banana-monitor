@@ -1,15 +1,16 @@
 import {
-  forceCenter,
   forceCollide,
   forceLink,
   forceManyBody,
   forceSimulation,
+  forceX,
+  forceY,
   type Simulation,
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from 'd3-force'
 import { select } from 'd3-selection'
-import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
+import { zoom, type ZoomBehavior, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useRescanService, useService } from '../api/services'
@@ -35,6 +36,15 @@ const STATUS_STROKE: Record<string, string> = {
   degraded: 'stroke-amber-500',
   unknown: 'stroke-fg-subtle',
 }
+
+/** Short enough to read among forty others; the full name is in the tooltip and the side panel. */
+function shortLabel(label: string): string {
+  const address = /^\d+\.\d+\.\d+(\.\d+)$/.exec(label)
+  return address ? address[1] : label.split('.')[0]
+}
+
+const spaceFor = (n: SimNode) =>
+  Math.max(KIND_STYLE[n.kind].radius + 4, n.kind === 'service' ? 0 : shortLabel(n.label).length * 4.5)
 
 const selectClasses =
   'mt-1 rounded-control border border-line bg-surface px-2 py-1 text-sm text-fg focus:border-accent focus:outline-none'
@@ -99,7 +109,9 @@ export function NetworkGraphPage() {
   const [, setFrame] = useState(0)
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity)
 
+  const [layout, setLayout] = useState(0)
   const svgRef = useRef<SVGSVGElement>(null)
+  const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null)
   const simRef = useRef<Simulation<SimNode, SimLink> | null>(null)
   // Positions survive refetches so the graph does not jump every 15 seconds.
   const positions = useRef(new Map<string, { x: number; y: number; fx?: number | null; fy?: number | null }>())
@@ -120,14 +132,32 @@ export function NetworkGraphPage() {
       .filter((e) => ids.has(e.source) && ids.has(e.target))
       .map((e) => ({ source: e.source, target: e.target, relation: e.relation }))
     return { nodes, links }
-  }, [topology, hiddenKinds, collapsed, statusFilter])
+  }, [topology, hiddenKinds, collapsed, statusFilter, layout])
 
   useEffect(() => {
+    if (!svgRef.current) return
+    const behavior = zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.2, 4])
+      .extent(() => {
+        const rect = svgRef.current?.getBoundingClientRect()
+        return [[0, 0], [rect?.width || 900, rect?.height || 620]]
+      })
+      .filter((event) => !dragging.current && !event.button)
+      .on('zoom', (event) => setTransform(event.transform))
+    zoomRef.current = behavior
+    select(svgRef.current).call(behavior)
+  }, [])
+
+  useEffect(() => {
+    const linked = new Set(visible.links.flatMap((l) => [l.source, l.target]).map((end) => (typeof end === 'object' ? end.id : end)))
+    const pull = (near: number) => (n: SimNode) => (linked.has(n.id) ? near : 0.4)
     const sim = forceSimulation<SimNode>(visible.nodes)
-      .force('link', forceLink<SimNode, SimLink>(visible.links).id((n) => n.id).distance(55).strength(0.7))
+      .force('link', forceLink<SimNode, SimLink>(visible.links).id((n) => n.id).distance((l) => (l.relation === 'runs' ? 45 : 170)).strength(0.7))
       .force('charge', forceManyBody().strength(-160))
-      .force('center', forceCenter(450, 300))
-      .force('collide', forceCollide<SimNode>().radius((n) => KIND_STYLE[n.kind].radius + 4))
+      // A pull on every node, strongest on one with no connection, which would drift away.
+      .force('x', forceX<SimNode>(450).strength(pull(0.03)))
+      .force('y', forceY<SimNode>(300).strength(pull(0.06)))
+      .force('collide', forceCollide<SimNode>().radius(spaceFor).iterations(3))
     let pending = false
     sim.on('tick', () => {
       for (const n of visible.nodes) {
@@ -142,23 +172,27 @@ export function NetworkGraphPage() {
       }
     })
     simRef.current = sim
+    const svg = svgRef.current
+    if (positions.current.size === 0 && visible.nodes.length > 0 && svg) {
+      // The first drawing is laid out before it is shown and fitted to the frame, not animated from a tangle.
+      sim.stop().tick(300)
+      for (const n of visible.nodes) positions.current.set(n.id, { x: n.x ?? 0, y: n.y ?? 0 })
+      const xs = visible.nodes.map((n) => n.x ?? 0)
+      const ys = visible.nodes.map((n) => n.y ?? 0)
+      const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+      const { width, height } = svg.getBoundingClientRect()
+      const k = Math.min(1.2, width / (right - left + 130), height / (bottom - top + 80))
+      const fitted = zoomIdentity
+        .translate(width / 2, height / 2)
+        .scale(k)
+        .translate(-(left + right) / 2, -(top + bottom) / 2)
+      if (zoomRef.current && k > 0) select(svg).call(zoomRef.current.transform, fitted)
+      setFrame((f) => f + 1)
+    }
     return () => {
       sim.stop()
     }
   }, [visible])
-
-  useEffect(() => {
-    if (!svgRef.current) return
-    const behavior = zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.2, 4])
-      .extent(() => {
-        const rect = svgRef.current?.getBoundingClientRect()
-        return [[0, 0], [rect?.width || 900, rect?.height || 620]]
-      })
-      .filter((event) => !dragging.current && !event.button)
-      .on('zoom', (event) => setTransform(event.transform))
-    select(svgRef.current).call(behavior)
-  }, [])
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -277,9 +311,7 @@ export function NetworkGraphPage() {
           onClick={() => {
             positions.current.clear()
             setCollapsed(new Set())
-            setTransform(zoomIdentity)
-            if (svgRef.current) select(svgRef.current).call(zoom<SVGSVGElement, unknown>().transform, zoomIdentity)
-            simRef.current?.alpha(1).restart()
+            setLayout((n) => n + 1)
           }}
         >
           Reset layout
@@ -357,8 +389,14 @@ export function NetworkGraphPage() {
                     )}
                     {folded && <circle r={style.radius + 3} className="fill-none stroke-fg-muted" strokeDasharray="2 2" />}
                     {node.kind !== 'service' && (
-                      <text y={style.radius + 12} textAnchor="middle" className="fill-fg text-[10px]">
-                        {node.label}
+                      <text
+                        y={style.radius + 3 + 11 / transform.k}
+                        textAnchor="middle"
+                        className="fill-fg stroke-surface [paint-order:stroke]"
+                        fontSize={11 / transform.k}
+                        strokeWidth={3 / transform.k}
+                      >
+                        {shortLabel(node.label)}
                       </text>
                     )}
                     <title>{`${node.label}${node.subtitle ? ` - ${node.subtitle}` : ''}`}</title>

@@ -448,6 +448,7 @@ async def get_status(session: AppSession) -> AiStatus:
                 enabled=agent.enabled,
                 state=state,
                 activity=activity,
+                doing=context.doing.get(agent.name) if context is not None and activity == "tool" else None,
                 queued=queued.get(agent.name, 0),
             )
         )

@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.db.session import Databases
-from app.domain.models import Device, HostFinding, Integration, Service
+from app.domain.models import AiRunStep, Device, HostFinding, Integration, Service
 from app.integrations.generic_ssh.exec import SshExecError, run_command
 from app.llm import credential_pool
 from app.llm.agent import Recorder
@@ -329,3 +329,38 @@ async def collect(
                 request = {"ip": ip, "login": f"pool of {pool_agent}"}
                 jobs.append(read_host(ip, request, _pooled_linux(databases, ip, port, pool_agent)))
     return [line for lines in await asyncio.gather(*jobs) for line in lines]
+
+
+LOGIN_TOOLS = ("host_facts", "ssh_readonly", "winrm_readonly", "proxmox_get", "god_shell")
+"""Tools whose successful call means someone read the host from inside, which an os, patch or performance
+finding needs."""
+
+
+async def hosts_read_inside(session: Any, run_id: int) -> dict[str, set[str]]:
+    """Per agent, the addresses it logged in to in this run."""
+    steps = await session.scalars(
+        select(AiRunStep).where(
+            AiRunStep.run_id == run_id, AiRunStep.kind == "tool", AiRunStep.name.in_(LOGIN_TOOLS)
+        )
+    )
+    hosts: dict[str, set[str]] = {}
+    for step in steps:
+        request, response = step.request or {}, step.response
+        if not isinstance(request, dict) or not isinstance(response, dict) or "error" in response:
+            continue
+        read = {request.get("ip"), request.get("host")}
+        if request.get("integration_id") is not None:
+            read |= await _integration_addresses(session, request["integration_id"])
+        hosts.setdefault(step.agent or "", set()).update(str(ip) for ip in read if ip)
+    return hosts
+
+
+async def _integration_addresses(session: Any, integration_id: Any) -> set[str | None]:
+    try:
+        integration = await session.get(Integration, int(integration_id))
+    except (TypeError, ValueError):
+        return set()
+    if integration is None:
+        return set()
+    device = await session.get(Device, integration.config.get("device_id", -1))
+    return {integration.config.get("host"), device.primary_ip if device else None}

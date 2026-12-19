@@ -455,6 +455,8 @@ class AgentState(BaseModel):
     activity: Literal["llm", "tool", "held"] | None = None
     """Only meaningful when state == "working": llm (waiting on the model), tool (running tool call(s)),
     held (a tool call or message is parked for human approval)."""
+    doing: dict[str, Any] | None = None
+    """The tool call it waits for while activity is "tool": {"tool": name, "request": host or command}."""
     queued: int = 0
 
 

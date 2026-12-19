@@ -165,6 +165,8 @@ class RunContext:
     since self-hosted Ollama on modest hardware can genuinely need more than the 120s default."""
     agent_state: dict[str, str] = field(default_factory=dict)
     """working (handling a message) | waiting (nothing to do right now)"""
+    doing: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Per agent, the tool call it made last: the tool and the host or command, for the live workflow."""
     workers: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     stopped_agents: set[str] = field(default_factory=set)
     """Agents a human stopped during this run; they receive nothing until started again."""
@@ -436,6 +438,8 @@ async def _run_tool(
         arguments = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
         if name not in cfg.enabled_tools:
             raise AgentToolError(f"unknown or disabled tool {name!r}")
+        shown = {k: arguments[k] for k in ("host", "ip", "target", "targets", "command") if k in arguments}
+        ctx.doing[cfg.name] = {"tool": name, "request": shown}
         if name in MUTATING_TOOLS and not cfg.allow_changes:
             raise AgentToolError(f"{cfg.name} may not change hosts, so {name!r} is refused")
         asks_human = cfg.require_approval in ("tools", "both") or name in ALWAYS_ASK_TOOLS
@@ -830,9 +834,7 @@ async def _write_run_reports(ctx: RunContext) -> None:
         reporter = ctx.agents.get("reporter")
         if reporter is not None:
             ctx.capture_narrative = True
-            # An inspector may have answered about one host at a time, so its first answer is not enough.
-            said = ctx.summaries | {a: "\n".join(c) for a, c in ctx.conclusions.items()}
-            digest = run_digest(scopes, said)
+            digest = run_digest(scopes)
             if ctx.stop_reason:
                 digest += "\n\nThe run reached its time limit: say that some checks may be incomplete."
             await ctx.bus.publish(

@@ -299,6 +299,43 @@ async def test_status_reports_the_llm_activity_while_a_model_call_is_in_flight(
     await asyncio.wait_for(task, 5)
 
 
+async def test_status_says_which_tool_call_an_agent_waits_for(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the host or command of the call, which the live workflow shows; the rest stays in the trace."""
+    import asyncio
+
+    from app.llm.agent import create_run
+    from app.llm.orchestrator import run_agent
+
+    holding, release = asyncio.Event(), asyncio.Event()
+    call = {"name": "scan_host", "arguments": {"targets": ["10.0.0.1"], "note": "not shown"}}
+    replies = iter([{"content": "", "tool_calls": [{"id": "1", "type": "function", "function": call}]}])
+
+    async def fake(**kwargs: object) -> dict:
+        return {"choices": [{"message": next(replies, {"content": "ok"})}]}
+
+    async def slow_dispatch(*args: object, **kwargs: object) -> dict:
+        holding.set()
+        await release.wait()
+        return {}
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    monkeypatch.setattr("app.llm.orchestrator.dispatch", slow_dispatch)
+    await client.put("/api/ai-mode/settings", json={"enabled": True})
+    run_id = await create_run(get_databases(), ["10.0.0.1"], False)
+    task = asyncio.create_task(run_agent(get_databases(), run_id))
+    await asyncio.wait_for(holding.wait(), 5)
+
+    status = (await client.get("/api/ai-mode/status")).json()
+    doing = {a["name"]: a["doing"] for a in status["agents"]}
+    assert doing["discoverer"] == {"tool": "scan_host", "request": {"targets": ["10.0.0.1"]}}
+    assert doing["reporter"] is None
+
+    release.set()
+    await asyncio.wait_for(task, 5)
+
+
 async def test_agent_workflow_patch_moves_and_toggles_without_touching_the_rest(client: AsyncClient) -> None:
     agents = (await client.get("/api/ai-mode/agents")).json()
     reporter = next(a for a in agents if a["name"] == "reporter")

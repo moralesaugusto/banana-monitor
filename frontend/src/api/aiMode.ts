@@ -586,6 +586,8 @@ export interface AiStatus {
     enabled: boolean
     state: AgentStateName
     activity: AgentActivity
+    /** The tool call it is waiting for. */
+    doing?: { tool: string; request: Record<string, unknown> } | null
     queued: number
   }[]
   schedule: Schedule

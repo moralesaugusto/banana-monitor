@@ -1,15 +1,35 @@
 Run #2. Scope: Office LAN.
 
+## Main problems
+
+- **Urgent**: **A device does not answer.** Found on: backup (192.168.50.50). Whoever uses it cannot reach it now. To fix it: Check that the host is on and connected, and that the service is running.
+- **Urgent**: **312 failed SSH logins for root in 24 hours.** Found on: web-legacy (192.168.50.31).
+- **Urgent**: **Apache 2.4.49 is open to path traversal (CVE-2021-41773).** Found on: web-legacy (192.168.50.31).
+- **Urgent**: **Backups stopped: the host is down.** Found on: backup (192.168.50.50).
+- **Soon**: **Updates are waiting to be installed.** Found on: pve-01 (192.168.50.5). Until they are installed, the problems they fix stay open on the host. To fix it: Debian and Ubuntu: sudo apt update && sudo apt upgrade. Fedora: sudo dnf upgrade.
+- **Soon**: **Volume 1 is 91% full.** Found on: nas (192.168.50.10).
+- **Later**: **Admin page offers TLS 1.0.** Found on: edge-router (192.168.50.1).
+
 ## Analysis
 
-**Fix web-legacy first.** It runs an Apache version with a known critical hole on an operating system that no
-longer gets updates, and something inside the network is guessing its root password.
+Fix web-legacy first. Its Apache version has a known critical hole, and something inside the network is
+guessing its root password. Update Apache or take port 80 offline today, and find out which machine is behind the failed logins.
 
-1. **Today:** take web-legacy's port 80 offline or update Apache, and find out what the machine behind the failed logins is.
-2. **Today:** bring the backup host back. Nothing has been backed up for 3 days.
-3. **This week:** free space on the NAS, and install the security updates on pve-01.
+Then bring the backup host back, because nothing has been backed up for 3 days. The updates on pve-01 and the space on the NAS can wait until this week.
 
-home-assistant was not assessed, because no login is stored for it.
+This run could not see inside home-assistant, so it may have problems nobody has found.
+
+## Changes since last report
+
+No earlier report for this scope to compare with.
+
+## Coverage
+
+7 of 8 hosts have OS, patch or other data recorded.
+
+Not assessed (nothing was recorded; this is not the same as clean):
+
+- home-assistant (192.168.50.40), up
 
 Generated 2026-12-16T02:18:32+00:00 UTC.
 
@@ -127,15 +147,3 @@ Generated 2026-12-16T02:18:32+00:00 UTC.
 - web-legacy is degraded
 - backup: Backup server on port 8007 is down
 - web-legacy: web-legacy SSH on port 22 is down
-
-## Changes since last report
-
-No earlier report for this scope to compare with.
-
-## Coverage
-
-7 of 8 hosts have OS, patch or other data recorded by an agent.
-
-Not assessed (no agent recorded anything; this is not the same as clean):
-
-- home-assistant (192.168.50.40), up

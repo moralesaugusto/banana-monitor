@@ -38,11 +38,9 @@ from app.domain.models import (
     FINDING_SEVERITIES,
     AiAgent,
     AiAgentMemory,
-    AiRunStep,
     Device,
     DeviceAddress,
     HostFinding,
-    Integration,
     Network,
     Report,
     utcnow,
@@ -784,43 +782,10 @@ async def report_open_ports(databases: Databases, arguments: dict[str, Any]) -> 
     return {"reported": True, "ip": ip, "ports": ports, **_scope_note(ip, in_scope)}
 
 
-LOGIN_TOOLS = ("host_facts", "ssh_readonly", "winrm_readonly", "proxmox_get", "god_shell")
-"""Tools whose successful call means someone read the host from inside, which an os, patch or performance
-finding needs."""
-
-
-async def hosts_read_inside(session: Any, run_id: int) -> dict[str, set[str]]:
-    """Per agent, the addresses it logged in to in this run."""
-    steps = await session.scalars(
-        select(AiRunStep).where(
-            AiRunStep.run_id == run_id, AiRunStep.kind == "tool", AiRunStep.name.in_(LOGIN_TOOLS)
-        )
-    )
-    hosts: dict[str, set[str]] = {}
-    for step in steps:
-        request, response = step.request or {}, step.response
-        if not isinstance(request, dict) or not isinstance(response, dict) or "error" in response:
-            continue
-        read = {request.get("ip"), request.get("host")}
-        if request.get("integration_id") is not None:
-            read |= await _integration_addresses(session, request["integration_id"])
-        hosts.setdefault(step.agent or "", set()).update(str(ip) for ip in read if ip)
-    return hosts
-
-
-async def _integration_addresses(session: Any, integration_id: Any) -> set[str | None]:
-    try:
-        integration = await session.get(Integration, int(integration_id))
-    except (TypeError, ValueError):
-        return set()
-    if integration is None:
-        return set()
-    device = await session.get(Device, integration.config.get("device_id", -1))
-    return {integration.config.get("host"), device.primary_ip if device else None}
 
 
 async def _read_from_inside(session: Any, run_id: int, ip: str) -> bool:
-    return any(ip in hosts for hosts in (await hosts_read_inside(session, run_id)).values())
+    return any(ip in hosts for hosts in (await host_facts.hosts_read_inside(session, run_id)).values())
 
 
 async def record_finding(

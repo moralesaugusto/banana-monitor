@@ -9,7 +9,7 @@ from app.api.routes.ai_mode import start_run
 from app.api.schemas.ai_mode import AiRunStart
 from app.db.session import get_databases
 from app.domain.models import Report
-from app.reports.builder import build_snapshot, default_title, snapshot_markdown
+from app.reports.current import save_snapshot_report
 from app.reports.pdf import markdown_to_pdf
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -44,16 +44,9 @@ async def list_reports(session: AppSession) -> list[Report]:
 
 
 @router.post("/snapshot", response_model=ReportRead, status_code=201)
-async def create_snapshot_report(session: AppSession) -> Report:
+async def create_snapshot_report() -> Report:
     """A report built straight from the database; no model involved."""
-    snapshot = await build_snapshot(get_databases())
-    report = Report(
-        title=default_title(), source="snapshot", content=snapshot_markdown(snapshot), snapshot=snapshot
-    )
-    session.add(report)
-    await session.commit()
-    await session.refresh(report)
-    return report
+    return await save_snapshot_report(get_databases(), "snapshot")
 
 
 @router.post("/generate", status_code=202)

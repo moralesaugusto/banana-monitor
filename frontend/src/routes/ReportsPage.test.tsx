@@ -138,7 +138,12 @@ describe('ReportsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'See an example' }))
     expect(screen.getByRole('heading', { name: 'Example report' })).toBeInTheDocument()
     expect(screen.getByText(/findings below are invented/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Vulnerabilities and security' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Main problems' })).toBeInTheDocument()
+    expect(screen.getAllByText('Urgent')).toHaveLength(4)
+    // The long tables are there, folded.
+    const devices = screen.getByText('Devices').closest('details')
+    expect(devices).not.toHaveAttribute('open')
+    expect(devices).toHaveTextContent('Devices8')
 
     await userEvent.click(screen.getByRole('button', { name: 'Close example' }))
     expect(screen.queryByRole('heading', { name: 'Example report' })).not.toBeInTheDocument()

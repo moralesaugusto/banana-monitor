@@ -124,7 +124,9 @@ async def build_snapshot(databases: Databases) -> dict[str, Any]:
                 result[status.value] += 1
             return result
 
-        device_names = {d.id: d.display_name for d in devices}
+        named = {("device", d.id): (d.display_name, d.id) for d in devices} | {
+            ("service", s.id): (s.name, s.device_id) for s in services
+        }
         return {
             "generated_at": utcnow().isoformat(timespec="seconds"),
             "networks": [{"name": n.name, "cidr": n.cidr, "vlan_id": n.vlan_id} for n in networks],
@@ -138,9 +140,9 @@ async def build_snapshot(databases: Databases) -> dict[str, Any]:
             "active_alerts": [
                 {
                     "rule": a.rule.name,
-                    "entity": f"{a.entity_type.value} {device_names.get(a.entity_id, a.entity_id)}"
-                    if a.entity_type.value == "device"
-                    else f"{a.entity_type.value} {a.entity_id}",
+                    "entity": f"{a.entity_type.value} "
+                    f"{named.get((a.entity_type.value, a.entity_id), (a.entity_id, None))[0]}",
+                    "device_id": named.get((a.entity_type.value, a.entity_id), (None, None))[1],
                     "state": a.state.value,
                     "since": a.state_changed_at.isoformat(timespec="seconds"),
                 }
@@ -228,6 +230,10 @@ def _cell(value: object) -> str:
     return str(value if value not in (None, "") else "-").replace("|", "/")
 
 
+def _host(name: object, ip: object) -> str:
+    return _cell(name) if ip in (None, "", name) else f"{_cell(name)} ({_cell(ip)})"
+
+
 def _worst_severity(device: dict[str, Any]) -> str:
     """The worst severity among a host's problem findings (info-level facts such as its OS do not count).
     A host with findings but no problem says 'no problems'; one with nothing recorded says 'none
@@ -266,7 +272,7 @@ def findings_markdown(devices: list[dict[str, Any]]) -> list[str]:
             continue
         lines += ["| Severity | Host | Finding | Detail | Source | Observed |", "|---|---|---|---|---|---|"]
         lines += [
-            f"| {f['severity']} | {_cell(d['name'])} ({_cell(d['ip'])}) | {_cell(f['title'])} | "
+            f"| {f['severity']} | {_host(d['name'], d['ip'])} | {_cell(f['title'])} | "
             f"{_cell(f['detail'])} | {_cell(f['source'])} | {f['observed_at']} |"
             for _, d, f in rows
         ]
@@ -279,10 +285,10 @@ def delta_markdown(delta: dict[str, Any] | None) -> list[str]:
     if delta is None:
         return [*lines, "No earlier report for this scope to compare with."]
     entries = (
-        [f"- Device added: {n}" for n in delta["devices_added"]]
+        [f"- First time in a report: {n}" for n in delta["devices_added"]]
         + [f"- Device removed: {n}" for n in delta["devices_removed"]]
         + [
-            f"- {c['name']} ({_cell(c['ip'])}): {c['from']} to {c['to']}"
+            f"- {_host(c['name'], c['ip'])}: {c['from']} to {c['to']}"
             for c in delta["device_status_changes"]
         ]
         + [
@@ -297,7 +303,7 @@ def delta_markdown(delta: dict[str, Any] | None) -> list[str]:
             if f["kind"] not in ("os", "patch") or f["severity"] != "info"
         ]
     )
-    compared = f"Compared with the report from {delta['since']}."
+    compared = "Each host is compared with the last report it was in."
     return [*lines, compared, "", *(entries or ["Nothing changed."])]
 
 
@@ -350,7 +356,7 @@ def snapshot_markdown(snapshot: dict[str, Any]) -> str:
             continue
         shown = True
         lines += [
-            f"### {d['name']} ({d['ip'] or 'no IP'})",
+            f"### {_host(d['name'], d['ip'])}",
             "",
             "| Service | Type | Port | Fingerprint | Status |",
             "|---|---|---|---|---|",

@@ -23,10 +23,14 @@ from reportlab.platypus import (
 
 _BANANA = colors.HexColor("#e0a800")
 _SPOT = colors.HexColor("#7a5200")
+_LEVELS = {"Urgent": "#c81e1e", "Soon": "#b45309", "Later": "#5f6368"}
+_LEVEL = '<font color="{}"><b>{}</b></font>'
+"""The level that starts each line of "Main problems"."""
 
 
 def _inline(text: str) -> str:
     text = escape(text)
+    text = re.sub(r"^\*\*(Urgent|Soon|Later)\*\*", lambda m: _LEVEL.format(_LEVELS[m[1]], m[1]), text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     return re.sub(r"`(.+?)`", r'<font face="Courier">\1</font>', text)
 

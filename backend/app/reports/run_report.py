@@ -8,20 +8,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import Databases
 from app.domain.enums import HealthStatus
-from app.domain.models import AiRun, HostFinding, Report, utcnow
+from app.domain.models import AiRun, Device, HostFinding, Report, utcnow
 from app.reports.builder import (
     SEVERITY_RANK,
     _cell,
+    _host,
     _worst_severity,
     build_snapshot,
     compute_delta,
     delta_markdown,
     snapshot_markdown,
 )
-from app.reports.problems import group_problems, host_list
+from app.reports.current import alert_problems
+from app.reports.problems import group_problems, host_list, problems_markdown, sort_problems
 from app.telegram.bot import notify_report_saved
 
 ALL_NETWORKS = "All networks"
@@ -32,6 +35,7 @@ UNASSIGNED = "Unassigned"
 class Scope:
     name: str
     snapshot: dict[str, Any]
+    problems: list[dict[str, Any]]
 
 
 def _counts(items: list[str]) -> dict[str, int]:
@@ -41,7 +45,7 @@ def _counts(items: list[str]) -> dict[str, int]:
 def _scoped(
     snapshot: dict[str, Any], devices: list[dict[str, Any]], networks: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    names = {d["name"] for d in devices}
+    ids = {d["id"] for d in devices}
     return {
         **snapshot,
         "networks": networks,
@@ -49,10 +53,47 @@ def _scoped(
         "device_counts": _counts([d["status"] for d in devices]),
         "service_counts": _counts([s["status"] for d in devices for s in d["services"]]),
         "unassigned_services": [],
-        "active_alerts": [
-            a for a in snapshot["active_alerts"] if a["entity"].removeprefix("device ") in names
-        ],
+        "active_alerts": [a for a in snapshot["active_alerts"] if a["device_id"] in ids],
     }
+
+
+async def _problems(
+    session: AsyncSession, devices: list[dict[str, Any]], run_id: int | None
+) -> list[dict[str, Any]]:
+    """What is wrong on these hosts: their firing alerts and what this run found."""
+    rows = await session.scalars(select(Device).where(Device.id.in_([d["id"] for d in devices])))
+    alerts = await alert_problems(session, {d.id: d for d in rows}, only_these=True)
+    return sort_problems([*alerts, *group_problems(devices, run_id)])
+
+
+async def _delta(session: AsyncSession, scope: Scope) -> dict[str, Any] | None:
+    """What changed on these hosts. A run covers one batch of hosts, so the previous report is often about
+    other ones: each host is compared with the newest report it was in."""
+    wanted = {d["id"] for d in scope.snapshot["devices"]}
+    # Older reports have no device ids, so their hosts are matched by address.
+    ids = {d["ip"]: d["id"] for d in scope.snapshot["devices"] if d["ip"]}
+    before: dict[str, Any] = {"devices": [], "active_alerts": []}
+    earlier = await session.stream_scalars(
+        select(Report.snapshot)
+        .where(Report.scope == scope.name, Report.snapshot.is_not(None))
+        .order_by(Report.id.desc())
+    )
+    any_earlier = False
+    async for snapshot in earlier:
+        if snapshot is None:
+            continue
+        any_earlier = True
+        found = {d.get("id") or ids.get(d["ip"]): d for d in snapshot["devices"]}
+        for device_id in wanted & found.keys():
+            before["devices"].append(found[device_id])
+            before["active_alerts"] += [
+                a for a in snapshot["active_alerts"] if a.get("device_id") == device_id
+            ]
+        wanted -= found.keys()
+        if not wanted:
+            break
+    await earlier.close()
+    return compute_delta(before, scope.snapshot) if any_earlier else None
 
 
 async def collect_scopes(databases: Databases, run_id: int | None) -> list[Scope]:
@@ -72,11 +113,13 @@ async def collect_scopes(databases: Databases, run_id: int | None) -> list[Scope
         else snapshot["devices"]
     )
     scopes = []
-    for network in [*snapshot["networks"], {"name": UNASSIGNED, "cidr": None, "vlan_id": None}]:
-        members = [d for d in devices if (d["network"] or UNASSIGNED) == network["name"]]
-        if members:
-            real = [network] if network["name"] != UNASSIGNED else []
-            scopes.append(Scope(network["name"], _scoped(snapshot, members, real)))
+    async with databases.app_session_factory() as session:
+        for network in [*snapshot["networks"], {"name": UNASSIGNED, "cidr": None, "vlan_id": None}]:
+            members = [d for d in devices if (d["network"] or UNASSIGNED) == network["name"]]
+            if members:
+                real = [network] if network["name"] != UNASSIGNED else []
+                problems = await _problems(session, members, run_id)
+                scopes.append(Scope(network["name"], _scoped(snapshot, members, real), problems))
     return scopes
 
 
@@ -94,18 +137,6 @@ def _tidy(narrative: str) -> str:
     )
 
 
-def _main_problems(devices: list[dict[str, Any]], run_id: int | None) -> list[str]:
-    """What this run found, written by code: one line per problem with its hosts."""
-    lines = ["", "## Main problems", ""]
-    problems = group_problems(devices, run_id)
-    if not problems:
-        return [*lines, "This run recorded no problems. Hosts it could not assess are listed under Coverage."]
-    for p in problems:
-        why = f" {p['why']}" if p["why"] else ""
-        lines.append(f"- **{p['level'].capitalize()}**: {p['title']}. Found on: {host_list(p)}.{why}")
-    return lines
-
-
 def _unassessed(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [d for d in devices if not d["findings"] and not d["os"]]
 
@@ -118,7 +149,7 @@ def _coverage(devices: list[dict[str, Any]], notes: list[str]) -> list[str]:
     )
     if missing:
         lines += ["", "Not assessed (nothing was recorded; this is not the same as clean):", ""]
-        lines += [f"- {d['name']} ({_cell(d['ip'])}), {d['status']}" for d in missing]
+        lines += [f"- {_host(d['name'], d['ip'])}, {d['status']}" for d in missing]
     lines += [f"- {note}" for note in notes]
     return lines
 
@@ -128,22 +159,28 @@ def _network_markdown(
 ) -> str:
     snap = scope.snapshot
     lines = [f"Run #{run_id}. Scope: {scope.name}." if run_id else f"Scope: {scope.name}."]
-    lines += _main_problems(snap["devices"], run_id)
+    lines += problems_markdown(scope.problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
     lines += [
-        "",
-        snapshot_markdown(snap).rstrip(),
         *delta_markdown(delta),
         *_coverage(snap["devices"], notes),
+        "",
+        snapshot_markdown(snap).rstrip(),
     ]
     return "\n".join(lines) + "\n"
 
 
-def _rollup_markdown(scopes: list[Scope], run_id: int | None, narrative: str | None, notes: list[str]) -> str:
+def _rollup_markdown(
+    scopes: list[Scope],
+    problems: list[dict[str, Any]],
+    run_id: int | None,
+    narrative: str | None,
+    notes: list[str],
+) -> str:
     devices = [d for s in scopes for d in s.snapshot["devices"]]
     lines = [f"Run #{run_id}. Scope: all networks the run covered." if run_id else "Scope: all networks."]
-    lines += _main_problems(devices, run_id)
+    lines += problems_markdown(problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
     lines += ["", "## Networks", "", "| Network | Hosts | Up | Down | Partial | Unknown | Worst finding |"]
@@ -169,7 +206,7 @@ def _rollup_markdown(scopes: list[Scope], run_id: int | None, narrative: str | N
     if rows:
         lines += ["| Severity | Host | Finding | Detail |", "|---|---|---|---|"]
         lines += [
-            f"| {f['severity']} | {_cell(d['name'])} ({_cell(d['ip'])}) | {_cell(f['title'])} | "
+            f"| {f['severity']} | {_host(d['name'], d['ip'])} | {_cell(f['title'])} | "
             f"{_cell(f['detail'])} |"
             for f, d in rows
         ]
@@ -180,17 +217,19 @@ def _rollup_markdown(scopes: list[Scope], run_id: int | None, narrative: str | N
     return "\n".join(lines) + "\n"
 
 
-def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
-    """What the reporter agent is given to write its narrative from: counts, the worst findings and the
-    hosts nobody assessed, per network, plus each agent's closing summary."""
+def run_digest(scopes: list[Scope]) -> str:
+    """What the reporter agent is given to write its narrative from: counts, the problems and the hosts
+    nobody assessed, per network. Not the agents' own answers: nothing checks those, and a small model turned
+    their asides into findings the report did not have."""
     out = [
         "Run-end summary request. The run has finished and the platform is building one report per network "
-        "with every problem, the hosts it is on, the inventory and the changes, so do not repeat tables or "
-        "host lists (name at most three hosts per problem) or call get_status_delta. From the digest below "
-        "write a short Markdown analysis: what matters most (worst "
-        "findings first), what is at risk, which hosts were not assessed, and prioritised recommendations. "
-        "Use only the digest; never invent findings or numbers; say plainly if nothing notable was found. "
-        "Then call save_report once with a title and that Markdown, and reply with one sentence."
+        "with every problem, the hosts it is on, how to fix it, the inventory and the changes, so do not "
+        "repeat those or call get_status_delta. From the digest below write the analysis the reader sees "
+        "under the list of problems: at most 120 words in two or three short paragraphs of plain sentences, "
+        "with no headings, tables or lists. Say what to fix first and why, what can wait, and what this run "
+        "could not see. Name at most three hosts per problem. Use only the digest: never add a risk, "
+        "finding or number that is not in it, and say plainly if nothing notable was found. "
+        "Then call save_report once with a title and that text, and reply with one sentence."
     ]
     for scope in scopes:
         devices = scope.snapshot["devices"]
@@ -201,13 +240,11 @@ def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
         )
         out += [
             f"- {p['level']}: {p['title']} ({host_list(p)}). For example {p['evidence'][0]['proof']}"
-            for p in group_problems(devices)[:15]
+            for p in scope.problems[:15]
         ]
         missing = _unassessed(devices)
         if missing:
             out.append("- not assessed: " + ", ".join(d["name"] for d in missing[:20]))
-    for agent, summary in summaries.items():
-        out.append(f"\n{agent} said: {summary[:1500]}")
     return "\n".join(out)
 
 
@@ -222,15 +259,7 @@ async def save_run_reports(
     saved: list[Report] = []
     async with databases.app_session_factory() as session:
         for scope in scopes:
-            previous = await session.scalar(
-                select(Report)
-                .where(Report.scope == scope.name, Report.snapshot.is_not(None))
-                .order_by(Report.id.desc())
-                .limit(1)
-            )
-            delta = (
-                compute_delta(previous.snapshot, scope.snapshot) if previous and previous.snapshot else None
-            )
+            delta = await _delta(session, scope)
             saved.append(
                 Report(
                     title=f"{scope.name} report, run #{run_id}, {stamp}",
@@ -242,13 +271,15 @@ async def save_run_reports(
                 )
             )
         if not single:
+            devices = [d for s in scopes for d in s.snapshot["devices"]]
+            problems = await _problems(session, devices, run_id)
             saved.append(
                 Report(
                     title=f"{ALL_NETWORKS} report, run #{run_id}, {stamp}",
                     source="run",
                     scope=ALL_NETWORKS,
                     run_id=run_id,
-                    content=_rollup_markdown(scopes, run_id, narrative, notes),
+                    content=_rollup_markdown(scopes, problems, run_id, narrative, notes),
                 )
             )
         session.add_all(saved)

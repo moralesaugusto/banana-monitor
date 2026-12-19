@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.db.session import Databases
 from app.domain.enums import (
     AlertConditionType,
     AlertSeverity,
@@ -25,9 +26,17 @@ from app.domain.models import (
     Report,
     Service,
 )
-from app.llm.agent_tools import hosts_read_inside
-from app.llm.host_facts import EXACT_KINDS, SOURCE
-from app.reports.problems import LATER, LEVELS, SOON, URGENT, group_problems, sort_problems
+from app.llm.host_facts import EXACT_KINDS, SOURCE, hosts_read_inside
+from app.reports.builder import build_snapshot, default_title, snapshot_markdown
+from app.reports.problems import (
+    LATER,
+    LEVELS,
+    SOON,
+    URGENT,
+    group_problems,
+    problems_markdown,
+    sort_problems,
+)
 
 _ALERT_LEVEL = {AlertSeverity.CRITICAL: URGENT, AlertSeverity.WARNING: SOON, AlertSeverity.INFO: LATER}
 
@@ -48,7 +57,10 @@ def _last_checks(runs: list[AiRun], findings: list[HostFinding], ips: list[str])
     return last
 
 
-async def _alert_problems(session: AsyncSession, devices: dict[int, Device]) -> list[dict[str, Any]]:
+async def alert_problems(
+    session: AsyncSession, devices: dict[int, Device], *, only_these: bool = False
+) -> list[dict[str, Any]]:
+    """One problem per rule with firing alerts; with `only_these`, just the alerts about `devices`."""
     services = {s.id: s for s in await session.scalars(select(Service))}
     integrations = {i.id: i for i in await session.scalars(select(Integration))}
     rows = await session.scalars(
@@ -63,6 +75,8 @@ async def _alert_problems(session: AsyncSession, devices: dict[int, Device]) -> 
         integration = integrations.get(row.entity_id) if row.entity_type == EntityType.INTEGRATION else None
         device_id = service.device_id if service else row.entity_id
         device = None if integration else devices.get(device_id or -1)
+        if only_these and device is None:
+            continue
         named = service or integration
         unnamed = f"{row.entity_type} {row.entity_id}"
         what = named.name if named else device.display_name if device else unnamed
@@ -206,7 +220,7 @@ async def current_problems(session: AsyncSession) -> dict[str, Any]:
         }
         for ip, rows in current.items()
     ]
-    problems = sort_problems([*await _alert_problems(session, devices), *group_problems(hosts)])
+    problems = sort_problems([*await alert_problems(session, devices), *group_problems(hosts)])
     states = []
     for device in devices.values():
         if device.device_type == DeviceType.PLATFORM_SELF:
@@ -235,3 +249,16 @@ async def current_problems(session: AsyncSession) -> dict[str, Any]:
     }
 
 
+
+
+async def save_snapshot_report(databases: Databases, source: str) -> Report:
+    """A report built straight from the database, no model involved: what is wrong, then all that is known."""
+    snapshot = await build_snapshot(databases)
+    async with databases.app_session_factory() as session:
+        problems = (await current_problems(session))["problems"]
+        content = "\n".join([*problems_markdown(problems), "", snapshot_markdown(snapshot)]).lstrip()
+        report = Report(title=default_title(), source=source, content=content, snapshot=snapshot)
+        session.add(report)
+        await session.commit()
+        await session.refresh(report)
+        return report

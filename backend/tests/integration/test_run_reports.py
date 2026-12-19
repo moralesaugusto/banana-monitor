@@ -274,7 +274,7 @@ async def test_the_report_and_the_digest_name_each_host_once_per_problem(client:
         await _device(client, f"web{last}", f"10.0.0.{last}", lab)
         await _finding(databases, run_id, f"10.0.0.{last}", "patch", f"{last} pending updates", "medium")
     scopes = await collect_scopes(databases, run_id)
-    digest = run_digest(scopes, {})
+    digest = run_digest(scopes)
     line = "2 hosts have updates waiting to be installed"
     assert digest.count(line) == 1 and "web5 (10.0.0.5), web6 (10.0.0.6)" in digest
 
@@ -282,6 +282,70 @@ async def test_the_report_and_the_digest_name_each_host_once_per_problem(client:
     (report_id,) = await save_run_reports(databases, run_id, scopes, stuck, [])
     content = (await client.get(f"/api/reports/{report_id}")).json()["content"]
     main = content.split("## Main problems")[1].split("## Analysis")[0]
-    assert f"- **Soon**: {line}. Found on: web5 (10.0.0.5), web6 (10.0.0.6)." in main
+    assert f"- **Soon**: **{line}.** Found on: web5 (10.0.0.5), web6 (10.0.0.6)." in main
+    assert "To fix it:" in main
     assert content.count("Analysis") == 1, "the model's own heading repeats the section's"
     assert "### Worst\nUpdates on 10.0.0.5, 10.0.0.6." in content
+
+
+async def _firing_service(client: AsyncClient, device: str, name: str) -> None:
+    devices = (await client.get("/api/devices")).json()
+    device_id = next(d["id"] for d in devices if d["display_name"] == device)
+    body = {"name": name, "service_type": "tcp", "device_id": device_id, "config": {"host": "x", "port": 1}}
+    service_id = (await client.post("/api/services", json=body)).json()["id"]
+    rule = {"name": f"{name} down", "condition_type": "service_down", "parameters": {}}
+    rule["severity"] = "critical"
+    rule_id = (await client.post("/api/alerts/rules", json=rule)).json()["id"]
+    async with get_databases().app_session_factory() as session:
+        session.add(
+            AlertStateRow(
+                alert_rule_id=rule_id,
+                entity_type=EntityType.SERVICE,
+                entity_id=service_id,
+                state=AlertState.FIRING,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_service_alert_is_in_its_own_networks_report_only(client: AsyncClient) -> None:
+    databases = get_databases()
+    await _device(client, "web1", "10.0.0.5", await _network(client, "Lab", "10.0.0.0/24"))
+    await _device(client, "proxy", "10.0.1.5", await _network(client, "DMZ", "10.0.1.0/24"))
+    await _firing_service(client, "web1", "shop")
+    run_id = await _run(databases, [])
+    scopes = await collect_scopes(databases, run_id)
+    ids = await save_run_reports(databases, run_id, scopes, None, [])
+    dmz, lab, everything = [(await client.get(f"/api/reports/{i}")).json()["content"] for i in ids]
+    for content in (lab, everything):
+        assert "- **Urgent**: **A service does not answer.** Found on: web1 (10.0.0.5)." in content
+    assert "| shop down | service shop | firing |" in lab
+    assert "does not answer" not in dmz and "shop" not in dmz
+    assert "A service does not answer" in run_digest(scopes)
+    snapshot = (await client.post("/api/reports/snapshot")).json()["content"]
+    assert snapshot.startswith("## Main problems") and "A service does not answer" in snapshot
+
+
+@pytest.mark.asyncio
+async def test_a_batch_is_not_compared_with_the_hosts_of_another_batch(client: AsyncClient) -> None:
+    databases = get_databases()
+    lab = await _network(client, "Lab", "10.0.0.0/24")
+    for last in (5, 6, 7):
+        await _device(client, f"web{last}", f"10.0.0.{last}", lab)
+
+    async def report(*lasts: int) -> str:
+        run_id = await _run(databases, [f"10.0.0.{n}" for n in lasts])
+        if lasts == (5, 7):
+            await _finding(databases, run_id, "10.0.0.5", "vulnerability", "Telnet open", "high")
+        (i,) = await save_run_reports(databases, run_id, await collect_scopes(databases, run_id), None, [])
+        content = (await client.get(f"/api/reports/{i}")).json()["content"]
+        return content.split("## Changes since last report")[1].split("## Coverage")[0]
+
+    assert "No earlier report" in await report(5)
+    await report(6)
+    changes = await report(5, 7)
+    assert "New high finding on web5: Telnet open" in changes
+    assert "First time in a report: web7" in changes
+    assert "web6" not in changes and "removed" not in changes
+    assert "First time in a report: web5" not in changes

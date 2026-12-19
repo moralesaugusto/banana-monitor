@@ -155,3 +155,14 @@ def host_list(problem: dict[str, Any], limit: int = 10) -> str:
     hosts = problem_hosts(problem)
     more = f" and {len(hosts) - limit} more" if len(hosts) > limit else ""
     return ", ".join(hosts[:limit]) + more
+
+
+def problems_markdown(problems: list[dict[str, Any]]) -> list[str]:
+    """The "Main problems" section, written by code: one line per problem with its hosts and the fix."""
+    lines = ["", "## Main problems", ""]
+    if not problems:
+        return [*lines, "No problems recorded. Hosts nobody could assess may still have some."]
+    for p in problems:
+        more = "".join(f" {text}" for text in (p["why"], p["fix"] and f"To fix it: {p['fix']}") if text)
+        lines.append(f"- **{p['level'].capitalize()}**: **{p['title']}.** Found on: {host_list(p)}.{more}")
+    return lines

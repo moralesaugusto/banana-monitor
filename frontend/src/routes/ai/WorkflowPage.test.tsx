@@ -1,12 +1,13 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '../../lib/queryClient'
 import { server } from '../../test/mswServer'
-import { WorkflowPage } from './WorkflowPage'
+import type { Agent } from '../../api/aiMode'
+import { defaultPositions, WorkflowPage } from './WorkflowPage'
 
 const agent = (id: number, name: string, enabled = true) => ({
   id, name, display_name: null, role: `${name} role`, system_prompt: '', base_url: '', model_override: '',
@@ -79,7 +80,7 @@ describe('WorkflowPage', () => {
     await waitFor(() => expect(schedulePuts.at(-1)).toEqual({ schedule_enabled: true }))
   })
 
-  it('shows the live activity label for an agent waiting on a model reply', async () => {
+  it('says what a working agent does, and on which host', async () => {
     server.use(
       http.get('/api/ai-mode/agents', () => HttpResponse.json([agent(1, 'discoverer')])),
       http.get('/api/ai-mode/status', () =>
@@ -88,7 +89,7 @@ describe('WorkflowPage', () => {
           run: { id: 1, started_by: 'manual', started_at: '2026-01-01T00:00:00Z', deadline_at: '2026-01-01T00:30:00Z', paused: false },
           last_run: null,
           schedule,
-          agents: [{ name: 'discoverer', display_name: null, enabled: true, state: 'working', activity: 'llm', queued: 0 }],
+          agents: [{ name: 'discoverer', display_name: null, enabled: true, state: 'working', activity: 'tool', doing: { tool: 'run_nmap', request: { target: '10.0.0.9' } }, queued: 0 }],
         }),
       ),
       http.get('/api/ai-mode/messages', () => HttpResponse.json([])),
@@ -102,7 +103,7 @@ describe('WorkflowPage', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByTestId('agent-activity')).toHaveTextContent('Waiting on model reply')
+    expect(await screen.findByText('Checking ports on 10.0.0.9')).toBeInTheDocument()
   })
 
   it('clicking the node title navigates to the agent edit page, without clicking Active or Run', async () => {
@@ -145,14 +146,42 @@ describe('WorkflowPage', () => {
     expect(await screen.findByText('EDIT PAGE')).toBeInTheDocument()
   })
 
-  it('renders a legend explaining the node and edge conventions', async () => {
+  it('replays the last finished run: who works, what moves and how it ended', async () => {
+    const step = (ts: string, name: string, kind: string, tool: string, request: unknown) => ({
+      idx: 0, ts, kind, name: tool, agent: name, request, response: {}, duration_ms: 0, prompt_tokens: 0, completion_tokens: 0,
+    })
+    const run = {
+      id: 7, status: 'done', started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:08:02Z',
+      result: 'Checked 2 devices, found 1 problem.', step_count: 1,
+    }
     server.use(
-      http.get('/api/ai-mode/agents', () => HttpResponse.json([agent(1, 'discoverer')])),
+      http.get('/api/ai-mode/agents', () => HttpResponse.json([agent(1, 'discoverer'), agent(2, 'reviewer')])),
       http.get('/api/ai-mode/status', () =>
         HttpResponse.json({
-          ai_enabled: true, run: null, last_run: null, schedule,
-          agents: [{ name: 'discoverer', display_name: null, enabled: true, state: 'stopped', queued: 0 }],
+          ai_enabled: true, run: null, last_run: run, schedule,
+          agents: [
+            { name: 'discoverer', display_name: null, enabled: true, state: 'stopped', queued: 0 },
+            { name: 'reviewer', display_name: null, enabled: true, state: 'stopped', queued: 0 },
+          ],
         }),
+      ),
+      http.get('/api/overview/problems', () =>
+        HttpResponse.json({
+          problems: [], hosts: [], last_checked: null, last_run_seconds: null,
+          agents: [{ name: 'discoverer', label: 'discoverer', did: 'Scanned 2 hosts' }],
+        }),
+      ),
+      http.get('/api/ai-mode/runs/7', () =>
+        HttpResponse.json({ ...run, steps: [step('2026-01-01T00:00:02Z', 'discoverer', 'tool', 'scan_host', { targets: ['a', 'b'] })] }),
+      ),
+      http.get('/api/ai-mode/messages', () =>
+        HttpResponse.json([
+          {
+            id: 1, run_id: 7, ts: '2026-01-01T00:00:01Z', topic: 'task.discoverer', sender: 'human', payload: {},
+            correlation_id: 'c', reply_to: null, hops: 0, status: 'delivered', note: null,
+            deliveries: [{ recipient: 'discoverer', state: 'acked' }],
+          },
+        ]),
       ),
     )
 
@@ -164,8 +193,30 @@ describe('WorkflowPage', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByText('Legend:')).toBeInTheDocument()
-    expect(screen.getByText(/waiting on the model/)).toBeInTheDocument()
-    expect(screen.getByText(/held for approval/)).toBeInTheDocument()
+    expect(await screen.findByText('Scanned 2 hosts')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Replay the last run' }))
+    expect(await screen.findByText('Banana gave discoverer a task')).toBeInTheDocument()
+    expect(screen.getByText('Replay of run #7')).toBeInTheDocument()
+    expect(screen.queryByLabelText('discoverer active')).not.toBeInTheDocument()
+
+    const position = screen.getByLabelText('Position in the replay')
+    fireEvent.change(position, { target: { value: position.getAttribute('max') } })
+    expect(await screen.findByText('Checked 2 devices, found 1 problem.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close the replay' }))
+    expect(await screen.findByLabelText('discoverer active')).toBeInTheDocument()
+  })
+
+  it('puts an agent after the last one it hears from, and one nobody talks to below the start', () => {
+    const agents = [agent(1, 'a'), agent(2, 'b'), agent(3, 'c'), agent(4, 'alone')] as unknown as Agent[]
+    const at = defaultPositions(agents, 'a', [
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'c' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'a' },
+    ])
+    expect(at.get('a')!.x).toBeLessThan(at.get('b')!.x)
+    expect(at.get('b')!.x).toBeLessThan(at.get('c')!.x)
+    expect(at.get('alone')!.x).toBe(0)
+    expect(at.get('alone')!.y).toBeGreaterThan(0)
   })
 })
