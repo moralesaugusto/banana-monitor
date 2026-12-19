@@ -19,7 +19,7 @@ It is an open-source project for learning, not a commercial product. Use it to l
 
 | | |
 |---|---|
-| **What needs you first**<br>![Overview: problems in order, with the evidence for each](assets/screenshots/overview.png) | **A report you can act on**<br>![A report: its title says how bad it is, then each problem with its fix](assets/screenshots/report.png) |
+| **What needs you first**<br>![Overview: problems in order, with the evidence for each](assets/screenshots/overview.png) | **A report you can act on**<br>![A report: how many problems and how urgent, then each one with its fix](assets/screenshots/report.png) |
 
 <sub>All data shown is invented.</sub>
 

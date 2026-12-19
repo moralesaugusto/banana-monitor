@@ -3,11 +3,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '../../lib/queryClient'
 import { server } from '../../test/mswServer'
 import type { Agent } from '../../api/aiMode'
-import { defaultPositions, WorkflowPage } from './WorkflowPage'
+import { defaultPositions, phoneOrder, WorkflowPage } from './WorkflowPage'
 
 const agent = (id: number, name: string, enabled = true) => ({
   id, name, display_name: null, role: `${name} role`, system_prompt: '', base_url: '', model_override: '',
@@ -19,6 +19,7 @@ const schedule = {
   max_targets: 25, llm_call_timeout_seconds: 120, last_scheduled_at: null, next_run_at: null,
 }
 
+afterEach(() => vi.unstubAllGlobals())
 beforeEach(() => {
   queryClient.clear()
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -247,5 +248,44 @@ describe('WorkflowPage', () => {
     expect(at.get('b')!.x).toBeLessThan(at.get('c')!.x)
     expect(at.get('alone')!.x).toBe(0)
     expect(at.get('alone')!.y).toBeGreaterThan(0)
+  })
+
+  it('stands the agents in one column on a phone, in the order they hear from each other', async () => {
+    const names = ['alone', 'reporter', 'bellaco', 'discoverer']
+    const edges = [
+      { from: 'discoverer', to: 'bellaco' },
+      { from: 'discoverer', to: 'reporter' },
+      { from: 'bellaco', to: 'reporter' },
+    ]
+    const agents = names.map((name, i) => agent(i + 1, name))
+    expect(phoneOrder(agents as unknown as Agent[], 'discoverer', edges)).toEqual([
+      'banana', 'discoverer', 'bellaco', 'reporter', 'alone',
+    ])
+
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    // A place saved on a wide screen is not used.
+    const saved = agents.map((a) => ({ ...a, workflow_x: 900, workflow_y: 900 }))
+    server.use(
+      http.get('/api/ai-mode/agents', () => HttpResponse.json(saved)),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({
+          ai_enabled: true, run: null, last_run: null, schedule,
+          agents: names.map((name) => ({ name, display_name: null, enabled: true, state: 'stopped', queued: 0 })),
+        }),
+      ),
+    )
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WorkflowPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByLabelText('bellaco active')
+    const boxes = [...container.querySelectorAll<HTMLElement>('.react-flow__node')]
+    expect(boxes).toHaveLength(5)
+    expect(boxes.every((box) => box.style.transform.startsWith('translate(0px,'))).toBe(true)
+    expect(new Set(boxes.map((box) => box.style.transform)).size).toBe(5)
+    expect(screen.queryByText(/Drag the boxes/)).not.toBeInTheDocument()
   })
 })

@@ -24,7 +24,7 @@ from app.reports.builder import (
     snapshot_markdown,
 )
 from app.reports.current import alert_problems
-from app.reports.problems import group_problems, host_list, problems_markdown, problems_title, sort_problems
+from app.reports.problems import group_problems, host_list, problems_count, problems_markdown, sort_problems
 from app.telegram.bot import notify_report_saved
 
 ALL_NETWORKS = "All networks"
@@ -162,7 +162,7 @@ def _network_markdown(
     scope: Scope, delta: dict[str, Any] | None, narrative: str | None, notes: list[str]
 ) -> str:
     snap = scope.snapshot
-    lines = [_assessed(snap["devices"])]
+    lines = [f"{problems_count(scope.problems)}, {_assessed(snap['devices'])}"]
     lines += problems_markdown(scope.problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
@@ -182,7 +182,7 @@ def _rollup_markdown(
     notes: list[str],
 ) -> str:
     devices = [d for s in scopes for d in s.snapshot["devices"]]
-    lines = [_assessed(devices)]
+    lines = [f"{problems_count(problems)}, {_assessed(devices)}"]
     lines += problems_markdown(problems)
     if narrative:
         lines += ["", "## Analysis", "", _tidy(narrative)]
@@ -264,10 +264,8 @@ async def save_run_reports(
             delta = await _delta(session, scope)
             saved.append(
                 Report(
-                    title=problems_title(
-                        scope.problems,
-                        "hosts without a network" if scope.name == UNASSIGNED else scope.name,
-                    ),
+                    title="AI Network Findings Report: "
+                    + ("Hosts without a network" if scope.name == UNASSIGNED else scope.name),
                     source="run",
                     scope=scope.name,
                     run_id=run_id,
@@ -280,7 +278,7 @@ async def save_run_reports(
             problems = await _problems(session, devices, run_id)
             saved.append(
                 Report(
-                    title=problems_title(problems, "all networks"),
+                    title=f"AI Network Findings Report: {ALL_NETWORKS}",
                     source="run",
                     scope=ALL_NETWORKS,
                     run_id=run_id,

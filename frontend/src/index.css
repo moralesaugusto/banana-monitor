@@ -201,3 +201,8 @@ body {
   fill: var(--fg) !important;
   color: var(--fg) !important;
 }
+
+/* React Flow keeps every touch for itself, also when it is told not to pan. */
+.workflow-phone .react-flow__pane {
+  touch-action: pan-y pinch-zoom;
+}

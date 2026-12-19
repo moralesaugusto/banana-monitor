@@ -126,8 +126,9 @@ async def test_a_second_run_report_shows_what_changed(client: AsyncClient) -> No
     ids = await save_run_reports(databases, second, await collect_scopes(databases, second), None, [])
 
     report = (await client.get(f"/api/reports/{ids[0]}")).json()
-    assert report["title"] == "1 problem on Lab, 1 urgent"
+    assert report["title"] == "AI Network Findings Report: Lab"
     content = report["content"]
+    assert content.startswith("1 problem, 1 urgent, 1 of 1 hosts have data.\n")
     assert "No earlier report" not in content
     assert "New high finding on web1: Telnet open" in content
 
@@ -147,8 +148,8 @@ async def test_markdown_and_pdf_downloads(client: AsyncClient) -> None:
     assert markdown.status_code == 200 and markdown.headers["content-type"].startswith("text/markdown")
     today = utcnow()
     line = f"Run #{run_id}, {today.day} {today:%B %Y}, "
-    assert markdown.text.startswith(f"# No problems recorded on Lab\n\n{line}")
-    assert " UTC, 1 of 1 hosts have data.\n" in markdown.text and "Debian 12.5" in markdown.text
+    assert markdown.text.startswith(f"# AI Network Findings Report: Lab\n\n{line}")
+    assert " UTC, 0 problems, 1 of 1 hosts have data.\n" in markdown.text and "Debian 12.5" in markdown.text
     assert (await client.get(f"/api/reports/{report_id}/pdf")).content.startswith(b"%PDF")
 
 
@@ -329,7 +330,7 @@ async def test_a_service_alert_is_in_its_own_networks_report_only(client: AsyncC
     assert "does not answer" not in dmz and "shop" not in dmz
     assert "A service does not answer" in run_digest(scopes)
     snapshot = (await client.post("/api/reports/snapshot")).json()["content"]
-    assert snapshot.startswith("## Main problems") and "A service does not answer" in snapshot
+    assert "urgent.\n\n## Main problems" in snapshot and "A service does not answer" in snapshot
 
 
 @pytest.mark.asyncio

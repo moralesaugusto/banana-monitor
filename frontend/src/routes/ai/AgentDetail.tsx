@@ -30,7 +30,7 @@ function Chips({ items, empty, tone }: { items: string[]; empty: string; tone?: 
       {items.map((i) => (
         <span
           key={i}
-          className={`rounded-full px-2 py-0.5 font-mono text-xs ${
+          className={`break-all rounded-full px-2 py-0.5 font-mono text-xs ${
             tone?.(i) ? 'bg-red-500/15 text-red-700 dark:text-red-300' : 'bg-fg-subtle/15'
           }`}
         >
@@ -162,7 +162,7 @@ export function AgentDetail({
       <Card className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="text-lg font-semibold" title={agent.name}>{agentLabel(agent)}</h2>
               <StateBadge state={state ?? (agent.enabled ? 'stopped' : 'disabled')} queued={queued} />
               {!!agent.memory_count && (

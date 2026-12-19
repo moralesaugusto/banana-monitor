@@ -1,9 +1,11 @@
 """Facts about a host that code can read exactly: operating system, kernel, pending updates, health (load,
-memory, disks, failed services, pending reboot) and whether root may log in over SSH with a password. Banana
-records them itself when a run starts and tells the agents, because a small model sometimes invents a version
-or forgets to look, and one login per host leaves the agents' limited steps for the rest."""
+memory, disks, failed services, pending reboot), whether root may log in over SSH with a password, and on
+Windows whether the version is still supported and its main protections are on. Banana records them itself
+when a run starts and tells the agents, because a small model sometimes invents a version or forgets to look,
+and one login per host leaves the agents' limited steps for the rest."""
 
 import asyncio
+import datetime
 import ipaddress
 import json
 import re
@@ -14,8 +16,9 @@ from typing import Any
 from sqlalchemy import select
 
 from app.db.session import Databases
-from app.domain.models import AiRunStep, Device, HostFinding, Integration, Service
+from app.domain.models import AiRunStep, Device, HostFinding, Integration, Service, utcnow
 from app.integrations.generic_ssh.exec import SshExecError, run_command
+from app.integrations.windows_winrm.plugin import run_powershell
 from app.llm import credential_pool
 from app.llm.agent import Recorder
 from app.llm.inspect_tools import _access, _load, _pool_hosts, own_addresses, proxmox_get
@@ -47,6 +50,44 @@ echo '#disk'; df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null
 echo '#failed'; systemctl list-units --failed --plain --no-legend 2>/dev/null
 echo '#reboot'; ls /var/run/reboot-required 2>/dev/null
 """
+# Read-only as well. WinRM takes a command line of at most 8 KB, which is about 3,000 characters of script.
+_WINDOWS_SCRIPT = r"""$ErrorActionPreference='SilentlyContinue'
+$v=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$o=Get-CimInstance Win32_OperatingSystem
+'#os'; "name=$($o.Caption)"; "version=$($v.DisplayVersion)"; "build=$($v.CurrentBuild).$($v.UBR)"
+"edition=$($v.EditionID)"
+$h=Get-HotFix | Where-Object InstalledOn | Sort-Object InstalledOn | Select-Object -Last 1
+if($h){"patched=$($h.InstalledOn.ToString('yyyy-MM-dd'))"}
+'#updates'
+$s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+$r=$s.Search('IsInstalled=0 and IsHidden=0')
+foreach($u in $r.Updates){"$(($u.Categories|ForEach-Object Name) -join ',')|$($u.Title)"}
+if($r.ResultCode -eq 2){'#updates-ok'}
+'#defender'; $d=Get-MpComputerStatus; "$($d.AMRunningMode) $($d.RealTimeProtectionEnabled)"
+$t='HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+'#rdp'; $l=Get-ItemProperty "$t\WinStations\RDP-Tcp"
+"$((Get-ItemProperty $t).fDenyTSConnections) $($l.UserAuthentication)"
+'#memory'; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"
+'#disk'
+Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'|
+ForEach-Object{"$($_.DeviceID) $($_.Size) $($_.FreeSpace)"}
+'#reboot'
+$w='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate'
+if(Test-Path "$w\Auto Update\RebootRequired"){'yes'}
+"""
+_WINDOWS_TIMEOUT_SECONDS = 120.0
+"""Windows Update takes its time to answer what is missing."""
+# Last day of security updates for Home and Pro, by build: learn.microsoft.com/lifecycle. Other editions have
+# other dates, so nothing is claimed about them.
+_WINDOWS_SUPPORT_ENDS = {
+    19044: datetime.date(2023, 6, 13),
+    19045: datetime.date(2025, 10, 14),
+    22000: datetime.date(2023, 10, 10),
+    22621: datetime.date(2024, 10, 8),
+    22631: datetime.date(2025, 11, 11),
+    26100: datetime.date(2026, 10, 13),
+    26200: datetime.date(2027, 10, 12),
+}
 DISK_FULL_PERCENT = 90
 LOW_MEMORY_PERCENT = 10
 HIGH_LOAD_PER_CPU = 2.0
@@ -189,6 +230,99 @@ def parse_linux(output: str) -> list[Fact]:
     return [*facts, *(f for f in (_updates(sections), _root_login(sections)) if f), *_health(sections)]
 
 
+def _windows_support(release: dict[str, str], name: str) -> Fact | None:
+    build = release.get("build", "").split(".")[0]
+    if not release.get("edition", "").startswith(("Core", "Professional")) or not build.isdigit():
+        return None
+    ends = _WINDOWS_SUPPORT_ENDS.get(int(build))
+    if ends is None or ends >= utcnow().date():
+        return None
+    detail = f"Microsoft ended security updates for its Home and Pro editions on {ends}."
+    if int(build) == 19045:
+        detail += " Only a host enrolled in Extended Security Updates still gets them."
+    return Fact("vulnerability", "high", f"{name} no longer gets security updates", detail)
+
+
+def parse_windows(output: str) -> list[Fact]:
+    sections = _sections(output)
+    release = dict(line.split("=", 1) for line in sections.get("os", []) if "=" in line)
+    name = f"{release.get('name', '').removeprefix('Microsoft ')} {release.get('version', '')}".strip()
+    if not name:
+        return []
+    patched = f", last update installed {release['patched']}" if release.get("patched") else ""
+    facts = [Fact("os", "info", name, f"Build {release.get('build', 'unknown')}{patched}")]
+    if unsupported := _windows_support(release, name):
+        facts.append(unsupported)
+
+    if "updates-ok" in sections:
+        # Antivirus definitions arrive several times a day: waiting ones say nothing about the host.
+        waiting = [line.split("|", 1) for line in sections["updates"] if "|" in line]
+        titles = [title for kinds, title in waiting if "Definition Updates" not in kinds]
+        if titles:
+            count = f"{len(titles)} pending update{'' if len(titles) == 1 else 's'}"
+            facts.append(Fact("patch", "medium", count, "; ".join(titles[:8])))
+        else:
+            ended = ", which offers none for a version out of support" if unsupported else ""
+            facts.append(Fact("patch", "info", "No pending updates", f"According to Windows Update{ended}."))
+
+    # Another antivirus puts Defender in passive mode or stops it; only Defender itself in charge is judged.
+    if sections.get("defender") == ["Normal False"]:
+        detail = "Microsoft Defender is this host's antivirus and its real-time protection is switched off."
+        facts.append(Fact("vulnerability", "high", "Antivirus real-time protection is off", detail))
+    if sections.get("rdp") == ["0 0"]:
+        title = "Remote Desktop accepts connections without Network Level Authentication"
+        detail = "Remote Desktop is on and shows the sign-in screen before anyone has logged in."
+        facts.append(Fact("vulnerability", "medium", title, detail))
+    return [*facts, *_windows_health(sections)]
+
+
+def _windows_health(sections: dict[str, list[str]]) -> list[Fact]:
+    numbers = [line.split() for line in sections.get("memory", [])]
+    disks = [line.split() for line in sections.get("disk", [])]
+    if not numbers or len(numbers[0]) != 2 or not disks:
+        return []
+    total, free = (int(n) for n in numbers[0])
+    free_pct = free * 100 // total
+    used = [(100 - int(d[2]) * 100 // int(d[1]), d[0]) for d in disks if len(d) == 3 and int(d[1])]
+    problems = []
+    if free_pct < LOW_MEMORY_PERCENT:
+        problems.append(Fact("performance", "medium", "Low memory", f"{free_pct}% of memory available"))
+    for percent, drive in used:
+        if percent >= DISK_FULL_PERCENT:
+            severity = "high" if percent >= 98 else "medium"
+            title = f"Disk {drive} {percent}% full"
+            problems.append(Fact("performance", severity, title, f"{drive} is {percent}% used"))
+    if sections.get("reboot"):
+        problems.append(Fact("performance", "low", "Reboot pending", "Windows Update waits for a restart"))
+    if problems:
+        return problems
+    fullest = max(used, default=None)
+    disk = f", fullest disk {fullest[1]} at {fullest[0]}%" if fullest else ""
+    detail = f"{free_pct}% of memory available{disk}, no reboot pending"
+    return [Fact("performance", "info", "Health OK", detail)]
+
+
+async def _run_windows(config: dict[str, Any], credential: dict[str, Any]) -> list[Fact]:
+    config = {**config, "timeout_seconds": _WINDOWS_TIMEOUT_SECONDS}
+    try:
+        _, stdout, _ = await run_powershell(config, credential, _WINDOWS_SCRIPT)
+    except Exception as exc:  # pywinrm raises requests/winrm/OS errors; none may carry the credential
+        raise AgentToolError(f"winrm failed: {type(exc).__name__}") from exc
+    return parse_windows(stdout)
+
+
+async def _windows(databases: Databases, integration_id: int) -> list[Fact]:
+    integration, credential = await _load(databases, integration_id, "windows_winrm")
+    return await _run_windows(integration.config, credential)
+
+
+async def _pooled_windows(databases: Databases, ip: str, port: int, agent_name: str) -> list[Fact]:
+    config, credential, _, _ = await _access(
+        databases, {"host": ip, "port": port}, "windows_winrm", agent_name
+    )
+    return await _run_windows(config, credential)
+
+
 async def _run_linux(config: dict[str, Any], credential: dict[str, Any]) -> list[Fact]:
     try:
         _, stdout, _ = await run_command(config, credential, _LINUX_SCRIPT, _COMMAND_TIMEOUT_SECONDS)
@@ -262,16 +396,18 @@ async def _pool_reader(databases: Databases, readers: list[str]) -> str | None:
 async def collect(
     databases: Databases, recorder: Recorder, run_id: int, targets: list[str], readers: list[str]
 ) -> list[str]:
-    """Records the facts of every Linux and Proxmox host in the run that has its own integration, and of every
-    host with SSH open that only a pooled login opens when one of `readers` (the run's SSH inspectors) may use
-    the pool. Returns them as lines for the agents. A host that cannot be read is left to them."""
+    """Records the facts of every Linux, Windows and Proxmox host in the run that has its own integration, and
+    of every host with SSH or WinRM open that only a pooled login opens when one of `readers` (the run's
+    inspectors) may use the pool. Returns them as lines for the agents. A host that cannot be read is left to
+    them."""
+    read_with = {"generic_ssh": _linux, "windows_winrm": _windows, "proxmox": _proxmox}
     async with databases.app_session_factory() as session:
         integrations = list(
             await session.scalars(
                 select(Integration).where(
                     Integration.enabled,
                     Integration.credential_id.is_not(None),
-                    Integration.integration_type.in_(["generic_ssh", "proxmox"]),
+                    Integration.integration_type.in_(list(read_with)),
                 )
             )
         )
@@ -291,7 +427,7 @@ async def collect(
             return []
         if targets and ip not in targets or integration.config.get("os_family") == "windows":
             return []
-        read = _proxmox if integration.integration_type == "proxmox" else _linux
+        read = read_with[integration.integration_type]
         request = {"ip": ip, "integration": integration.name}
         return await read_host(ip, request, read(databases, integration.id))
 
@@ -323,11 +459,13 @@ async def collect(
     pool_agent = await _pool_reader(databases, readers)
     if pool_agent:
         covered = [{"ip": integration_ip(i)} for i in integrations]
-        for host in _pool_hosts(devices, services, covered):
-            if host["via"] == "ssh" and (not targets or host["host"] in targets):
-                ip, port = host["host"], host["port"]
+        # Windows often answers on SSH too, where the script for Linux reads nothing: WinRM goes first.
+        pooled = {host["host"]: host for host in _pool_hosts(devices, services, covered)}
+        for ip, host in pooled.items():
+            if not targets or ip in targets:
+                read_pooled = _pooled_windows if host["via"] == "winrm" else _pooled_linux
                 request = {"ip": ip, "login": f"pool of {pool_agent}"}
-                jobs.append(read_host(ip, request, _pooled_linux(databases, ip, port, pool_agent)))
+                jobs.append(read_host(ip, request, read_pooled(databases, ip, host["port"], pool_agent)))
     return [line for lines in await asyncio.gather(*jobs) for line in lines]
 
 

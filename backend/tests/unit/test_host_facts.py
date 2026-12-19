@@ -29,10 +29,11 @@ from app.domain.models import (
 from app.llm import host_facts
 from app.llm.agent import Recorder, create_run
 from app.llm.agent_tools import dispatch
-from app.llm.host_facts import Fact, parse_linux
+from app.llm.host_facts import Fact, parse_linux, parse_windows
 from app.llm.orchestrator import run_agent
 from app.llm.tool_base import AgentToolError
 from app.reports.builder import build_snapshot
+from app.reports.problems import group_problems
 
 DEBIAN = """#os
 PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
@@ -181,6 +182,122 @@ async def test_hosts_only_a_pooled_login_opens_are_read_at_run_start(
     read.clear()
     await host_facts.collect(databases, Recorder(databases, run_id), run_id, [], ["bellaco"])
     assert read == []
+
+
+WIN = "10.0.0.4"
+WINDOWS = """#os
+name=Microsoft Windows 11 Pro
+version=23H2
+build=22631.6199
+edition=Professional
+patched=2026-12-19
+#updates
+Definition Updates,Microsoft Defender Antivirus|Security Intelligence Update for Microsoft Defender Antivirus
+#updates-ok
+#defender
+Normal False
+#rdp
+0 0
+#memory
+4192812 2293440
+#disk
+C: 84980789248 45224927232
+#reboot
+"""
+
+
+def test_windows_out_of_support_is_a_problem_even_when_nothing_is_pending() -> None:
+    system, support, updates, antivirus, rdp, health = parse_windows(WINDOWS)
+    assert system.title == "Windows 11 Pro 23H2"
+    assert system.detail == "Build 22631.6199, last update installed 2026-12-19"
+    assert support.title == "Windows 11 Pro 23H2 no longer gets security updates"
+    assert support.severity == "high"
+    assert "2025-11-11" in support.detail
+    assert updates.title == "No pending updates" and "out of support" in updates.detail
+    assert antivirus.title == "Antivirus real-time protection is off"
+    assert rdp.title.startswith("Remote Desktop accepts connections without")
+    assert health.title == "Health OK" and "fullest disk C: at 47%" in health.detail
+    problems = group_problems(
+        [
+            {
+                "id": 1, "name": "win", "ip": "10.0.0.9",
+                "findings": [
+                    {"kind": f.kind, "title": f.title, "detail": f.detail, "severity": f.severity,
+                     "source": "banana", "run_id": 1}
+                    for f in parse_windows(WINDOWS)
+                ],
+            }
+        ],
+        1,
+    )
+    assert {p["key"] for p in problems} == {"windows-support", "windows-antivirus", "windows-rdp"}
+    assert all(p["fix"] for p in problems)
+
+
+def test_windows_claims_nothing_it_did_not_read() -> None:
+    def titles(*change: str) -> list[str]:
+        return [f.title for f in parse_windows(WINDOWS.replace(*change))]
+
+    unsupported = "Windows 11 Pro 23H2 no longer gets security updates"
+    assert unsupported not in titles("edition=Professional", "edition=Enterprise")  # has other dates
+    assert unsupported not in titles("build=22631", "build=99999")
+    assert "No pending updates" not in titles("#updates-ok\n", "")  # Windows Update did not answer
+    assert "Antivirus real-time protection is off" not in titles("Normal False", "Passive Mode False")
+    assert len(titles("0 0\n", "1 0\n")) == 5  # Remote Desktop is off
+    assert parse_windows("") == []
+
+
+def test_windows_pending_updates_and_health_problems() -> None:
+    changed = (
+        WINDOWS.replace("#updates-ok", "Security Updates|2026-12 Cumulative Update (KB1)\n#updates-ok")
+        .replace("45224927232", "849807892")
+        .replace("2293440", "100000")
+        + "yes\n"
+    )
+    found = {f.title: f for f in parse_windows(changed)}
+    assert found["1 pending update"].detail == "2026-12 Cumulative Update (KB1)"
+    assert found["Disk C: 100% full"].severity == "high"
+    assert {"Low memory", "Reboot pending"} <= found.keys() and "Health OK" not in found
+
+
+async def test_a_windows_host_that_also_answers_on_ssh_is_read_over_winrm(
+    databases, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with databases.app_session_factory() as session:
+        site = await session.scalar(select(Site))
+        device = Device(
+            site_id=site.id, display_name="win", primary_ip=WIN, device_type=DeviceType.OTHER
+        )
+        session.add(device)
+        await session.flush()
+        for port in (22, 5985):
+            session.add(Service(device_id=device.id, name="s", service_type=ServiceType.TCP, port=port))
+        await session.commit()
+    read: list[tuple[str, int]] = []
+
+    async def winrm(databases: object, ip: str, port: int, agent_name: str) -> list[Fact]:
+        read.append((ip, port))
+        return parse_windows(WINDOWS)
+
+    async def ssh(*args: object) -> list[Fact]:
+        raise AssertionError("tried SSH on a Windows host")
+
+    monkeypatch.setattr(host_facts, "_pooled_windows", winrm)
+    monkeypatch.setattr(host_facts, "_pooled_linux", ssh)
+    run_id = await create_run(databases, [], False)
+    lines = await host_facts.collect(databases, Recorder(databases, run_id), run_id, [WIN], ["bellaco"])
+    assert read == [(WIN, 5985)]
+    assert "- 10.0.0.4: Windows 11 Pro 23H2. Build 22631.6199, last update installed 2026-12-19" in lines
+
+
+async def test_a_failed_winrm_login_never_shows_the_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail(*args: object) -> None:
+        raise OSError("login with hunter2 failed")
+
+    monkeypatch.setattr(host_facts, "run_powershell", fail)
+    with pytest.raises(AgentToolError) as error:
+        await host_facts._run_windows({"host": "10.0.0.4"}, {"username": "u", "password": "hunter2"})
+    assert str(error.value) == "winrm failed: OSError"
 
 
 @pytest.fixture

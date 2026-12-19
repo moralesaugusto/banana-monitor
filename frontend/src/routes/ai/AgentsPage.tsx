@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { agentLabel, type Agent, type AgentStateName, useAgents, useAiModeSettings, useAiStatus } from '../../api/aiMode'
 import { Card } from '../../components/Card'
@@ -29,8 +29,8 @@ function AgentRow({ agent, state, queued, selected }: { agent: Agent; state: Age
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 truncate text-sm font-semibold" title={agent.name}>
-          {agentLabel(agent)}
+        <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold" title={agent.name}>
+          <span className="truncate">{agentLabel(agent)}</span>
           {agent.enabled_tools.includes('god_shell') && <GodToolBadge />}
           {!!agent.memory_count && (
             <span
@@ -65,6 +65,12 @@ export function AgentsPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<StateFilter>('all')
 
+  // Below lg the list and one agent are separate screens: an agent opens at its top, not where the list was.
+  useEffect(() => {
+    if (name && window.matchMedia?.('(max-width: 1023px)').matches) window.scrollTo(0, 0)
+  }, [name])
+  const listOnly = name ? 'max-lg:hidden' : ''
+
   const all = agents.list.data ?? []
   const info = (agent: Agent) => status?.agents.find((a) => a.name === agent.name)
   const stateOf = (agent: Agent): AgentStateName => info(agent)?.state ?? (agent.enabled ? 'stopped' : 'disabled')
@@ -80,6 +86,12 @@ export function AgentsPage() {
 
   return (
     <div>
+      {name && (
+        <Link to="/ai/agents" className="inline-block py-1 text-sm font-medium text-accent-strong hover:underline lg:hidden">
+          ‹ All agents
+        </Link>
+      )}
+      <div className={listOnly}>
       <PageHeader
         title="Agents"
         description="An agent is a model plus its harness: the instructions, tools, limits and safety settings around it. Each agent has its own. Agents never call each other: they subscribe to topics and publish to topics, and the message bus delivers. Pick an agent to see all of its settings; Edit opens it on its own screen."
@@ -101,8 +113,9 @@ export function AgentsPage() {
         </p>
       )}
       <RunStatusPanel />
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-[21rem_minmax(0,1fr)]">
-        <Card className="p-3 lg:sticky lg:top-4">
+      </div>
+      <div className={`grid grid-cols-1 items-start gap-4 lg:mt-6 lg:grid-cols-[21rem_minmax(0,1fr)] ${name ? 'mt-3' : 'mt-6'}`}>
+        <Card className={`p-3 lg:sticky lg:top-4 ${listOnly}`}>
           <input
             type="search"
             aria-label="Search agents"
@@ -141,6 +154,7 @@ export function AgentsPage() {
             )}
           </nav>
         </Card>
+        <div className={name ? 'min-w-0' : 'min-w-0 max-lg:hidden'}>
         {selected ? (
           <AgentDetail
             key={selected.id}
@@ -167,8 +181,11 @@ export function AgentsPage() {
             </Card>
           )
         )}
+        </div>
       </div>
-      <SchedulePanel />
+      <div className={listOnly}>
+        <SchedulePanel />
+      </div>
     </div>
   )
 }

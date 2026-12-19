@@ -415,6 +415,6 @@ def report_line(report: Report) -> str:
 
 
 def exported_content(report: Report) -> str:
-    """The report with that line on top. A run report starts with its coverage, which completes the line."""
-    joint = ", " if re.match(r"\d+ of \d+ hosts have data\.", report.content) else "\n\n"
+    """The report with that line on top. One made by code starts with its counts, which complete the line."""
+    joint = ", " if re.match(r"\d+ (problems?|of \d+ hosts)\b.*\.\n", report.content) else "\n\n"
     return f"{report_line(report)}{joint}{report.content}"

@@ -1,4 +1,4 @@
-7 of 8 hosts have data.
+7 problems, 4 urgent, 7 of 8 hosts have data.
 
 ## Main problems
 
@@ -6,7 +6,7 @@
 - **Urgent**: **A device does not answer.** Found on: backup (192.168.50.50). Whoever uses it cannot reach it now. To fix it: Check that the host is on and connected, and that the service is running.
 - **Urgent**: **Apache 2.4.49 is open to path traversal (CVE-2021-41773).** Found on: web-legacy (192.168.50.31).
 - **Urgent**: **Backups stopped: the host is down.** Found on: backup (192.168.50.50).
-- **Soon**: **Updates are waiting to be installed.** Found on: pve-01 (192.168.50.5). Until they are installed, the problems they fix stay open on the host. To fix it: Debian and Ubuntu: sudo apt update && sudo apt upgrade. Fedora: sudo dnf upgrade.
+- **Soon**: **Updates are waiting to be installed.** Found on: pve-01 (192.168.50.5). Until they are installed, the problems they fix stay open on the host. To fix it: Debian and Ubuntu: sudo apt update && sudo apt upgrade. Fedora: sudo dnf upgrade. Windows: Settings > Windows Update.
 - **Soon**: **Volume 1 is 91% full.** Found on: nas (192.168.50.10).
 - **Later**: **Admin page offers TLS 1.0.** Found on: edge-router (192.168.50.1).
 
@@ -31,7 +31,7 @@ Not assessed (nothing was recorded; this is not the same as clean):
 
 - home-assistant (192.168.50.40), up
 
-Generated 2026-12-19T15:41:02+00:00 UTC.
+Generated 2026-12-19T16:09:08+00:00 UTC.
 
 ## Summary
 
@@ -62,24 +62,24 @@ Generated 2026-12-19T15:41:02+00:00 UTC.
 
 | Severity | Host | Finding | Detail | Source | Observed |
 |---|---|---|---|---|---|
-| critical | web-legacy (192.168.50.31) | Apache 2.4.49 is open to path traversal (CVE-2021-41773) | The server reports version 2.4.49. Update to a current 2.4 release. | Health Inspector (Bellaco) | 2026-12-19 15:32 |
-| high | web-legacy (192.168.50.31) | 312 failed SSH logins for root in 24 hours | All from one internal address. No successful login followed. | Security Investigator (Sinverguenza) | 2026-12-19 15:32 |
-| low | edge-router (192.168.50.1) | Admin page offers TLS 1.0 | Turn off TLS 1.0 and 1.1. | Health Inspector (Bellaco) | 2026-12-19 15:32 |
+| critical | web-legacy (192.168.50.31) | Apache 2.4.49 is open to path traversal (CVE-2021-41773) | The server reports version 2.4.49. Update to a current 2.4 release. | Health Inspector (Bellaco) | 2026-12-19 16:00 |
+| high | web-legacy (192.168.50.31) | 312 failed SSH logins for root in 24 hours | All from one internal address. No successful login followed. | Security Investigator (Sinverguenza) | 2026-12-19 16:00 |
+| low | edge-router (192.168.50.1) | Admin page offers TLS 1.0 | Turn off TLS 1.0 and 1.1. | Health Inspector (Bellaco) | 2026-12-19 16:00 |
 
 ## Patch status
 
 | Severity | Host | Finding | Detail | Source | Observed |
 |---|---|---|---|---|---|
-| medium | pve-01 (192.168.50.5) | 14 pending updates | 3 of them are security updates. A reboot is needed after the kernel update. | Health Inspector (Bellaco) | 2026-12-19 15:32 |
-| info | dns-01 (192.168.50.12) | Up to date | - | Health Inspector (Bellaco) | 2026-12-19 15:32 |
-| info | media (192.168.50.20) | Up to date | - | Health Inspector (Bellaco) | 2026-12-19 15:32 |
+| medium | pve-01 (192.168.50.5) | 14 pending updates | 3 of them are security updates. A reboot is needed after the kernel update. | Health Inspector (Bellaco) | 2026-12-19 16:00 |
+| info | dns-01 (192.168.50.12) | Up to date | - | Health Inspector (Bellaco) | 2026-12-19 16:00 |
+| info | media (192.168.50.20) | Up to date | - | Health Inspector (Bellaco) | 2026-12-19 16:00 |
 
 ## Performance and health
 
 | Severity | Host | Finding | Detail | Source | Observed |
 |---|---|---|---|---|---|
-| high | backup (192.168.50.50) | Backups stopped: the host is down | Last successful backup was 3 days ago. | Health Inspector (Bellaco) | 2026-12-19 15:32 |
-| medium | nas (192.168.50.10) | Volume 1 is 91% full | At the current growth it is full in about 3 weeks. | Health Inspector (Bellaco) | 2026-12-19 15:32 |
+| high | backup (192.168.50.50) | Backups stopped: the host is down | Last successful backup was 3 days ago. | Health Inspector (Bellaco) | 2026-12-19 16:00 |
+| medium | nas (192.168.50.10) | Volume 1 is 91% full | At the current growth it is full in about 3 weeks. | Health Inspector (Bellaco) | 2026-12-19 16:00 |
 
 ## Services by host
 
@@ -139,7 +139,7 @@ Generated 2026-12-19T15:41:02+00:00 UTC.
 
 | Rule | Entity | State | Since |
 |---|---|---|---|
-| Device down | device backup | firing | 2026-12-16T15:41:02+00:00 |
+| Device down | device backup | firing | 2026-12-16T16:09:07+00:00 |
 
 ## Needs attention
 

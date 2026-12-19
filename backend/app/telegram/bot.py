@@ -15,7 +15,7 @@ from app.background import spawn
 from app.db.session import Databases
 from app.domain.models import Report, TelegramConfig
 from app.logging_setup import get_logger
-from app.reports.builder import build_snapshot, exported_content, report_line
+from app.reports.builder import build_snapshot, exported_content
 from app.reports.current import save_snapshot_report
 from app.reports.pdf import markdown_to_pdf
 from app.telegram import client
@@ -37,12 +37,13 @@ HELP = (
 
 
 async def send_report(connection: Connection, chat_id: int, report: Report) -> None:
+    content = exported_content(report)
     await client.send_document(
         connection.token,
         chat_id,
         f"report-{report.id}.pdf",
-        markdown_to_pdf(report.title, exported_content(report)),
-        caption=f"{report.title}\n{report_line(report)}",
+        markdown_to_pdf(report.title, content),
+        caption=f"{report.title}\n{content.splitlines()[0]}",
     )
 
 

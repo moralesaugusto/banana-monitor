@@ -34,8 +34,8 @@ from app.reports.problems import (
     SOON,
     URGENT,
     group_problems,
+    problems_count,
     problems_markdown,
-    problems_title,
     sort_problems,
 )
 
@@ -257,8 +257,10 @@ async def save_snapshot_report(databases: Databases, source: str) -> Report:
     snapshot = await build_snapshot(databases)
     async with databases.app_session_factory() as session:
         problems = (await current_problems(session))["problems"]
-        content = "\n".join([*problems_markdown(problems), "", snapshot_markdown(snapshot)]).lstrip()
-        title = problems_title(problems, "all networks")
+        content = "\n".join(
+            [f"{problems_count(problems)}.", *problems_markdown(problems), "", snapshot_markdown(snapshot)]
+        )
+        title = "Network Findings Report: All networks"  # no "AI": no model writes this one
         report = Report(title=title, source=source, content=content, snapshot=snapshot)
         session.add(report)
         await session.commit()

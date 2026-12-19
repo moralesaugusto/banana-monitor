@@ -31,7 +31,8 @@ _KNOWN = (
         "Updates are waiting to be installed",
         "{n} hosts have updates waiting to be installed",
         "Until they are installed, the problems they fix stay open on the host.",
-        "Debian and Ubuntu: sudo apt update && sudo apt upgrade. Fedora: sudo dnf upgrade.",
+        "Debian and Ubuntu: sudo apt update && sudo apt upgrade. Fedora: sudo dnf upgrade. "
+        "Windows: Settings > Windows Update.",
     ),
     _Known(
         "disk",
@@ -39,7 +40,8 @@ _KNOWN = (
         "A disk is almost full",
         "{n} hosts have a disk that is almost full",
         "When a disk fills up, programs can no longer save data and may stop.",
-        "See what takes the space: sudo du -xh --max-depth=2 / | sort -h | tail -20",
+        "See what takes the space: sudo du -xh --max-depth=2 / | sort -h | tail -20. "
+        "On Windows: Settings > System > Storage.",
     ),
     _Known(
         "services",
@@ -55,7 +57,7 @@ _KNOWN = (
         "A restart is needed",
         "{n} hosts need a restart",
         "Installed updates only take effect after the host restarts.",
-        "Restart the host when it suits you: sudo reboot",
+        "Restart the host when it suits you. On Linux: sudo reboot",
     ),
     _Known(
         "load",
@@ -71,7 +73,7 @@ _KNOWN = (
         "A host is almost out of memory",
         "{n} hosts are almost out of memory",
         "When memory runs out, the system stops programs to free some.",
-        "See what uses it: ps aux --sort=-%mem | head",
+        "See what uses it: ps aux --sort=-%mem | head. On Windows: Task Manager.",
     ),
     _Known(
         "root-login",
@@ -81,6 +83,30 @@ _KNOWN = (
         "Anyone who guesses or steals that password controls the whole host.",
         "First make sure an SSH key works. Then set PermitRootLogin prohibit-password in "
         "/etc/ssh/sshd_config and restart the SSH service.",
+    ),
+    _Known(
+        "windows-support",
+        r"^Windows .* no longer gets security updates",
+        "A Windows version no longer gets security updates",
+        "{n} hosts run a Windows version that no longer gets security updates",
+        "New security holes in it stay open for good, even when Windows Update says it is up to date.",
+        "Move to a supported version: Settings > Windows Update, or Microsoft's Installation Assistant.",
+    ),
+    _Known(
+        "windows-antivirus",
+        r"^Antivirus real-time protection is off",
+        "Antivirus real-time protection is off",
+        "{n} hosts have antivirus real-time protection off",
+        "Harmful files are not stopped when they are opened.",
+        "Turn it on: Windows Security > Virus & threat protection > Manage settings.",
+    ),
+    _Known(
+        "windows-rdp",
+        r"^Remote Desktop accepts connections without",
+        "Remote Desktop does not ask for a login first",
+        "On {n} hosts Remote Desktop does not ask for a login first",
+        "Anyone on the network reaches the Windows sign-in screen, where past flaws needed no password.",
+        "Turn on Network Level Authentication: Settings > System > Remote Desktop.",
     ),
 )
 
@@ -157,13 +183,11 @@ def host_list(problem: dict[str, Any], limit: int = 10) -> str:
     return ", ".join(hosts[:limit]) + more
 
 
-def problems_title(problems: list[dict[str, Any]], where: str) -> str:
-    """A report's title: how bad it is, so a list of reports can be read at a glance."""
-    if not problems:
-        return f"No problems recorded on {where}"
+def problems_count(problems: list[dict[str, Any]]) -> str:
+    """How bad it is, for a report's first line."""
     urgent = sum(p["level"] == URGENT for p in problems)
     count = f"{len(problems)} problem{'' if len(problems) == 1 else 's'}"
-    return f"{count} on {where}" + (f", {urgent} urgent" if urgent else "")
+    return count + (f", {urgent} urgent" if urgent else "")
 
 
 def problems_markdown(problems: list[dict[str, Any]]) -> list[str]:
