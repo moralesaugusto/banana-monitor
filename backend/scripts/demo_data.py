@@ -16,6 +16,7 @@ from app.db.session import get_databases
 from app.domain.bootstrap import ensure_default_site
 from app.domain.enums import (
     AlertConditionType,
+    AlertSeverity,
     AlertState,
     CandidateType,
     DeviceType,
@@ -56,7 +57,7 @@ DEVICES: list[tuple[str, int, DeviceType, HealthStatus, str, list[Port]]] = [
     ("dns-01", 12, DeviceType.LINUX, UP, "BC:24:11", [("AdGuard Home", HTTP, 3000, "AdGuard Home", UP, 9)]),
     ("media", 20, DeviceType.LINUX, UP, "BC:24:11", [("Jellyfin", HTTP, 8096, "Jellyfin 10.10", UP, 187)]),
     ("web-legacy", 31, DeviceType.LINUX, DEGRADED, "BC:24:11", [
-        ("Intranet", HTTP, 80, "Apache 2.4.49", UP, 320), ("web-legacy SSH", TCP, 22, "OpenSSH 7.4", DOWN, 0)]),
+        ("Intranet", HTTP, 80, "Apache 2.4.49", UP, 320), ("web-legacy FTP", TCP, 21, "vsftpd 3.0", DOWN, 0)]),
     ("home-assistant", 40, DeviceType.LINUX, UP, "DC:A6:32", [("Home Assistant", HTTP, 8123, "aiohttp", UP, 64)]),
     ("backup", 50, DeviceType.LINUX, DOWN, "BC:24:11", [("Backup server", HTTPS, 8007, "Proxmox Backup", DOWN, 0)]),
 ]
@@ -69,7 +70,7 @@ FINDINGS = [
      "All from one internal address. No successful login followed.", "sinverguenza"),
     ("backup", "performance", "high", "Backups stopped: the host is down", "Last successful backup was 3 days ago.", "bellaco"),
     ("nas", "performance", "medium", "Volume 1 is 91% full", "At the current growth it is full in about 3 weeks.", "bellaco"),
-    ("pve-01", "patch", "medium", "14 updates pending, 3 of them security", "A reboot is needed after the kernel update.", "bellaco"),
+    ("pve-01", "patch", "medium", "14 pending updates", "3 of them are security updates. A reboot is needed after the kernel update.", "bellaco"),
     ("edge-router", "vulnerability", "low", "Admin page offers TLS 1.0", "Turn off TLS 1.0 and 1.1.", "bellaco"),
     ("dns-01", "patch", "info", "Up to date", "", "bellaco"),
     ("media", "patch", "info", "Up to date", "", "bellaco"),
@@ -80,14 +81,12 @@ FINDINGS = [
     ("web-legacy", "os", "info", "CentOS 7 (no longer supported)", "", "bellaco"),
 ]
 
-NARRATIVE = """**Fix web-legacy first.** It runs an Apache version with a known critical hole on an operating system that no
-longer gets updates, and something inside the network is guessing its root password.
+NARRATIVE = """Fix web-legacy first. Its Apache version has a known critical hole, and something inside the network is
+guessing its root password. Update Apache or take port 80 offline today, and find out which machine is behind the failed logins.
 
-1. **Today:** take web-legacy's port 80 offline or update Apache, and find out what the machine behind the failed logins is.
-2. **Today:** bring the backup host back. Nothing has been backed up for 3 days.
-3. **This week:** free space on the NAS, and install the security updates on pve-01.
+Then bring the backup host back, because nothing has been backed up for 3 days. The updates on pve-01 and the space on the NAS can wait until this week.
 
-home-assistant was not assessed, because no login is stored for it."""
+This run could not see inside home-assistant, so it may have problems nobody has found."""
 
 
 async def main() -> None:
@@ -140,7 +139,7 @@ async def main() -> None:
                 )
 
         rule = AlertRule(
-            name="Device down", condition_type=AlertConditionType.DEVICE_DOWN,
+            name="Device down", severity=AlertSeverity.CRITICAL, condition_type=AlertConditionType.DEVICE_DOWN,
             parameters={"staleness_seconds": 300, "for_duration_seconds": 60},
         )
         session.add(rule)
@@ -153,7 +152,7 @@ async def main() -> None:
         )
         for minutes, severity, message in (
             (2, EventSeverity.INFO, "AI run #2 finished: 1 critical and 2 high findings"),
-            (34, EventSeverity.WARNING, "Service web-legacy SSH is down"),
+            (34, EventSeverity.WARNING, "Service web-legacy FTP is down"),
             (51, EventSeverity.INFO, "Discovered 3 new devices on Office LAN"),
             (4300, EventSeverity.ERROR, "Alert firing: Device down (backup)"),
         ):
@@ -173,22 +172,19 @@ async def main() -> None:
         session.add_all(runs)
         await session.flush()
         for run in runs:
-            idx = 0
-            for target in targets[:-1]:
-                for agent, tool, response in (
-                    ("discoverer", "run_nmap", {"open": [22, 80, 443]}),
-                    ("reviewer", "record_service", {"recorded": True}),
-                    ("bellaco", "ssh_readonly", {"stdout": "ok"}),
-                    ("sinverguenza", "ssh_readonly", {"stdout": "ok"}),
-                ):
-                    key = {"run_nmap": "target", "record_service": "ip"}.get(tool, "host")
-                    session.add(
-                        AiRunStep(
-                            run_id=run.id, idx=idx, kind="tool", name=tool, agent=agent, request={key: target},
-                            response=response, duration_ms=random.randint(300, 9000),
-                        )
+            inside = [devices[n].primary_ip for n in ("pve-01", "nas", "dns-01", "media", "web-legacy")]
+            calls = [("banana", "host_facts", {"ip": ip}) for ip in inside]
+            calls += [("discoverer", "scan_host", {"targets": targets})]
+            calls += [("bellaco", "ssh_readonly", {"host": ip, "command": "df -h"}) for ip in inside]
+            calls += [("sinverguenza", "ssh_readonly", {"host": ip, "command": "last -n 20"}) for ip in inside]
+            calls += [("reporter", "save_report", {})]
+            for idx, (agent, tool, request) in enumerate(calls):
+                session.add(
+                    AiRunStep(
+                        run_id=run.id, idx=idx, kind="tool", name=tool, agent=agent, request=request,
+                        response={"stdout": "ok"}, duration_ms=random.randint(300, 9000),
                     )
-                    idx += 1
+                )
         for name, finding, level, title, detail, source in FINDINGS:
             host = devices[name]
             session.add(
@@ -202,7 +198,7 @@ async def main() -> None:
 
     scopes = await collect_scopes(databases, run_id)
     EXAMPLE_REPORT.parent.mkdir(exist_ok=True)
-    EXAMPLE_REPORT.write_text(_network_markdown(scopes[0], run_id, None, NARRATIVE, []))
+    EXAMPLE_REPORT.write_text(_network_markdown(scopes[0], None, NARRATIVE, []))
     await save_run_reports(databases, run_id, scopes, NARRATIVE, [])
 
     async with databases.app_session_factory() as session:

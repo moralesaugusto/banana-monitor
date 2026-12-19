@@ -103,7 +103,7 @@ export function ReportsPage() {
   const [searchParams] = useSearchParams()
   const requested = Number(searchParams.get('report')) || null
   const [selected, setSelected] = useState<number | null>(null)
-  const [showExample, setShowExample] = useState(false)
+  const [showExample, setShowExample] = useState(searchParams.has('example'))
   const current = selected ?? requested ?? reports?.[0]?.id ?? null
 
   return (

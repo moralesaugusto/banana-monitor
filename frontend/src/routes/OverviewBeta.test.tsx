@@ -92,6 +92,51 @@ describe('OverviewBeta', () => {
   it('does not claim all is well before anything was checked', async () => {
     renderPage({ problems: [], hosts: [], agents: [], last_checked: null, last_run_seconds: null })
     expect(await screen.findByRole('heading', { name: 'Nothing has been checked yet' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Watch an example' })).toHaveAttribute('href', '/ai/workflow?example=1')
+  })
+
+  function ai(settings: object, status: object, agents: object[] = []) {
+    const agent = { display_name: null, enabled: true, allow_changes: true, enabled_tools: [], provider: '' }
+    server.use(
+      http.get('/api/ai-mode/settings', () =>
+        HttpResponse.json({ enabled: true, llm_provider: 'ollama', llm_model: 'qwen3:8b', ...settings }),
+      ),
+      http.get('/api/ai-mode/agents', () => HttpResponse.json(agents.map((a, id) => ({ id, ...agent, ...a })))),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({
+          ai_enabled: true, run: null, last_run: null, agents: [],
+          schedule: { schedule_enabled: false, next_run_at: null }, ...status,
+        }),
+      ),
+    )
+  }
+
+  it('says which model was used and when it checks again, and nothing else when all is normal', async () => {
+    const next_run_at = new Date(Date.now() + 1000).toISOString()
+    ai({}, { schedule: { schedule_enabled: true, next_run_at } }, [{ name: 'bellaco' }])
+    renderPage()
+    expect(await screen.findByText(/Model: qwen3:8b, on your own model server\. Next check /)).toBeInTheDocument()
+    expect(screen.queryByText('God tool on:')).not.toBeInTheDocument()
+    expect(screen.queryByText('The last run failed.')).not.toBeInTheDocument()
+  })
+
+  it('warns about a failed run, the god tool and an agent that uses an outside model', async () => {
+    ai({}, { last_run: { id: 9, status: 'error' } }, [
+      { name: 'bellaco', enabled_tools: ['god_shell'] },
+      { name: 'asleep', enabled: false, enabled_tools: ['god_shell'] },
+      { name: 'reporter', fallback_provider: 'openrouter' },
+    ])
+    renderPage()
+    expect(await screen.findByText('The last run failed.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See what happened' })).toHaveAttribute('href', '/ai/runs/9')
+    expect((await screen.findByText('God tool on:')).parentElement).toHaveTextContent('God tool on: bellaco can run any command')
+    expect(screen.getByText(/with OpenRouter, so data leaves your network\. No check is scheduled/)).toBeInTheDocument()
+  })
+
+  it('says when the agents are switched off', async () => {
+    ai({ enabled: false }, {})
+    renderPage()
+    expect(await screen.findByText(/agents are switched off/)).toBeInTheDocument()
   })
 
   it('keeps the setup wizard within reach', async () => {
@@ -102,9 +147,9 @@ describe('OverviewBeta', () => {
 
   it('switches on from the classic Overview and back', async () => {
     const sent = renderPage(PROBLEMS, false)
-    await userEvent.click(await screen.findByRole('button', { name: 'Try the new Overview (beta)' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Use the new Overview' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Back to the classic Overview' }))
-    expect(await screen.findByRole('button', { name: 'Try the new Overview (beta)' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Use the new Overview' })).toBeInTheDocument()
     expect(sent).toEqual([{ overview_beta: true }, { overview_beta: false }])
   })
 })

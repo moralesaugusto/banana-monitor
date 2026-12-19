@@ -128,6 +128,18 @@ describe('ReportsPage', () => {
     await screen.findByText('No reports yet.')
   })
 
+  it('opens the example from a link', async () => {
+    server.use(http.get('/api/reports', () => HttpResponse.json([])))
+    render(
+      <MemoryRouter initialEntries={['/reports?example=1']}>
+        <QueryClientProvider client={queryClient}>
+          <ReportsPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Example report' })).toBeInTheDocument()
+  })
+
   it('shows an example report before there is a real one', async () => {
     server.use(http.get('/api/reports', () => HttpResponse.json([])))
     render(

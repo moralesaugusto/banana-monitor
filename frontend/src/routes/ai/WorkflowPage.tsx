@@ -16,7 +16,7 @@ import {
   useNodesState,
 } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   type Agent,
   type AgentActivity,
@@ -34,6 +34,7 @@ import {
 } from '../../api/aiMode'
 import { PageHeader } from '../../components/PageHeader'
 import { useOverviewProblems } from '../../api/overview'
+import { EXAMPLE_RUN } from '../../content/exampleRun'
 import { formatDuration, formatPause } from '../../lib/format'
 import { caption, describeStep, lastChange, MOVING_MS, PLATFORM, replayTimeline, type Stage, stageAt, stageEvents } from '../../lib/stage'
 import { workflowEdges } from '../../lib/workflow'
@@ -284,12 +285,17 @@ export function defaultPositions(agents: Agent[], entry: string, edges: { from: 
   return positions
 }
 
-/** The last finished run on a short clock, loaded only when someone asks for it. */
-function useReplay(runId: number | undefined) {
-  const [on, setOn] = useState(false)
+/** The last finished run, or the invented example, on a short clock. A run is loaded only when asked for. */
+function useReplay(runId: number | undefined, startWithExample: boolean) {
+  const [playingWhat, setPlayingWhat] = useState<'run' | 'example' | null>(startWithExample ? 'example' : null)
   const [now, setNow] = useState(0)
-  const { data: run, error: runError } = useAiRun(on ? runId : undefined)
-  const { data: messages, error: messagesError } = useMessages(on ? runId : undefined)
+  const on = playingWhat !== null
+  const example = playingWhat === 'example'
+  const asked = playingWhat === 'run' ? runId : undefined
+  const { data: loadedRun, error: runError } = useAiRun(asked)
+  const { data: loadedMessages, error: messagesError } = useMessages(asked)
+  const run = example ? EXAMPLE_RUN : loadedRun
+  const messages = example ? EXAMPLE_RUN.messages : loadedMessages
   const timeline = useMemo(
     () => (on && run && messages ? replayTimeline(stageEvents(run.steps, messages)) : null),
     [on, run, messages],
@@ -308,16 +314,17 @@ function useReplay(runId: number | undefined) {
   }, [playing])
   return {
     on,
+    example,
     run,
     timeline,
     now,
     error: runError ?? messagesError,
     seek: setNow,
-    start: () => {
+    start: (what: 'run' | 'example') => {
       setNow(0)
-      setOn(true)
+      setPlayingWhat(what)
     },
-    stop: () => setOn(false),
+    stop: () => setPlayingWhat(null),
   }
 }
 
@@ -346,7 +353,8 @@ export function WorkflowPage() {
   const update = useUpdateAgentWorkflow()
   const { ref, full, toggle } = useFullScreen()
   const lastRun = status?.run ? undefined : status?.last_run
-  const replay = useReplay(lastRun?.id)
+  const [searchParams] = useSearchParams()
+  const replay = useReplay(lastRun?.id, searchParams.has('example'))
   const replaying = replay.on && !status?.run
   const agents = useMemo(() => list.data ?? [], [list.data])
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([])
@@ -466,9 +474,9 @@ export function WorkflowPage() {
   if (replaying) {
     if (replay.error) line = `The run could not be loaded: ${replay.error.message}`
     else if (!replay.timeline) line = 'Loading the run…'
-    else line = replayOver ? (lastRun?.result ?? 'The run ended.') : said
+    else line = replayOver ? ((replay.example ? EXAMPLE_RUN.result : lastRun?.result) ?? 'The run ended.') : said
   } else if (status?.run) line = status.run.paused ? 'The run is paused.' : said || 'The run is starting.'
-  else if (!lastRun) line = 'Nothing has run yet. Start a run above and watch the agents work here.'
+  else if (!lastRun) line = 'Nothing has run yet. Watch an example, or start a run above.'
 
   return (
     <div>
@@ -485,22 +493,40 @@ export function WorkflowPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pt-4">
           <p className={full ? 'text-2xl font-semibold' : 'font-semibold'}>
-            {replaying && lastRun
-              ? `Replay of run #${lastRun.id}`
+            {replaying
+              ? replay.example
+                ? 'Example run'
+                : `Replay of run #${lastRun?.id}`
               : status?.run
                 ? `Run #${status.run.id}, live`
                 : 'Your agents'}
             {replaying && replay.run?.finished_at && (
               <span className="block text-sm font-normal text-fg-muted">
-                It took {formatDuration(new Date(replay.run.finished_at).getTime() - new Date(replay.run.started_at).getTime())}; waiting times are shortened.
+                {replay.example && 'The network and what they find are invented. '}It took {formatDuration(new Date(replay.run.finished_at).getTime() - new Date(replay.run.started_at).getTime())}; waiting times are shortened.
               </span>
             )}
           </p>
           <div className="flex gap-2">
-            {lastRun?.finished_at && (
-              <button type="button" className={stageButton} onClick={replaying && !replayOver ? replay.stop : replay.start}>
-                {!replaying ? 'Replay the last run' : replayOver ? 'Replay again' : 'Stop the replay'}
+            {replaying ? (
+              <button
+                type="button"
+                className={stageButton}
+                onClick={replayOver ? () => replay.start(replay.example ? 'example' : 'run') : replay.stop}
+              >
+                {replayOver ? 'Replay again' : 'Stop the replay'}
               </button>
+            ) : (
+              status &&
+              !status.run && (
+                <button type="button" className={stageButton} onClick={() => replay.start(lastRun?.finished_at ? 'run' : 'example')}>
+                  {lastRun?.finished_at ? 'Replay the last run' : 'Watch an example'}
+                </button>
+              )
+            )}
+            {replaying && replay.example && replayOver && (
+              <Link className={stageButton} to="/reports?example=1">
+                Read its report
+              </Link>
             )}
             {replaying && replayOver && (
               <button type="button" className={stageButton} onClick={replay.stop}>

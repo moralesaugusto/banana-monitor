@@ -361,8 +361,9 @@ class DiscoverySettings(Base, TimestampMixin):
     unapproved key."""
     setup_dismissed: Mapped[bool] = mapped_column(default=False)
     """The setup wizard was finished or dismissed, so the dashboard no longer offers it."""
-    overview_beta: Mapped[bool] = mapped_column(default=False)
-    """Overview shows the new screen that starts with the problems, instead of the classic dashboard."""
+    overview_beta: Mapped[bool] = mapped_column(default=True)
+    """Overview shows the screen that starts with the problems (a beta until 1.8.6, hence the name) instead
+    of the classic dashboard."""
 
 
 DISCOVERER_TOOLS = ["scan_host", "record_service", "discover_hosts", "publish_message"]

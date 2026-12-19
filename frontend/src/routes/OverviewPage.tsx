@@ -344,7 +344,7 @@ export function OverviewPage() {
             disabled={update.isPending}
             onClick={() => update.mutate({ overview_beta: true })}
           >
-            Try the new Overview (beta)
+            Use the new Overview
           </button>
         }
       />

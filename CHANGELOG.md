@@ -2,6 +2,13 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.7] - 2026-12-19
+
+- New: "Watch an example". A new install can show the AI agents at work straight away, on an invented network, and then the report they write. It needs no model and no setup.
+- The new Overview is now the one you start with. The classic one is one click away, there or under Settings > Overview.
+- The new Overview says which model the agents use, whether data leaves your network, and when the next check is. It warns you when the last run failed, the agents are off, or an agent holds the god tool.
+- A new README with an animation and current pictures. It now lists everything that can change a device, including the god tool.
+
 ## [1.8.6] - 2026-12-19
 
 - New: the AI Workflow is made to be watched. An agent turns yellow while it works and says what it is doing and on which host. "Full screen" shows only that, and "Replay the last run" plays a finished run in under a minute.

@@ -202,9 +202,9 @@ async def test_problems_include_firing_alerts_and_what_each_agent_did(client: As
 
 
 @pytest.mark.asyncio
-async def test_the_new_overview_is_off_until_switched_on(client: AsyncClient) -> None:
+async def test_the_new_overview_is_the_default_and_can_be_switched_off(client: AsyncClient) -> None:
     url = "/api/system/discovery-settings"
-    assert (await client.get(url)).json()["overview_beta"] is False
-    assert (await client.put(url, json={"overview_beta": True})).json()["overview_beta"] is True
+    assert (await client.get(url)).json()["overview_beta"] is True
+    assert (await client.put(url, json={"overview_beta": False})).json()["overview_beta"] is False
     empty = (await client.get("/api/overview/problems")).json()
     assert empty["problems"] == [] and empty["last_checked"] is None

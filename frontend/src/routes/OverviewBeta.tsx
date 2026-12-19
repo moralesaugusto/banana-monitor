@@ -1,11 +1,11 @@
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useAiStatus, useStartAiRun } from '../api/aiMode'
+import { agentLabel, useAgents, useAiModeSettings, useAiStatus, useStartAiRun } from '../api/aiMode'
 import { type HostState, type OverviewProblems, type Problem, type ProblemLevel, useOverviewProblems } from '../api/overview'
 import { useUpdateDiscoverySettings } from '../api/system'
 import { Card } from '../components/Card'
 import { ChevronDownIcon } from '../components/icons'
-import { formatDuration } from '../lib/format'
+import { formatDuration, formatWhen } from '../lib/format'
 
 const LEVEL: Record<ProblemLevel, { label: string; classes: string }> = {
   urgent: { label: 'Urgent', classes: 'bg-red-600 text-white' },
@@ -85,6 +85,11 @@ function Hero({ data }: { data: OverviewProblems }) {
             Read the report
           </Link>
         )}
+        {!data.last_checked && (
+          <Link to="/ai/workflow?example=1" className={`${button} bg-on-banana text-white`}>
+            Watch an example
+          </Link>
+        )}
         {status?.run ? (
           <Link to="/ai/workflow" className={`${button} border border-on-banana`}>
             Checking now, watch it
@@ -97,7 +102,7 @@ function Hero({ data }: { data: OverviewProblems }) {
               disabled={start.isPending}
               onClick={() => start.mutate({ targets: [], dry_run: false })}
             >
-              Check again
+              {data.last_checked ? 'Check again' : 'Check now'}
             </button>
           )
         )}
@@ -178,6 +183,51 @@ function ProblemCard({ problem, open, onToggle }: { problem: Problem; open: bool
   )
 }
 
+/** What decides how far to trust the results: whether they are current, who analysed them, and the god tool. */
+function AiFacts() {
+  const { data: settings } = useAiModeSettings()
+  const { data: status } = useAiStatus()
+  const { list: agents } = useAgents()
+  if (!settings || !status) return null
+  const { last_run: last, schedule } = status
+  const active = (agents.data ?? []).filter((a) => a.enabled)
+  const god = active.filter((a) => a.allow_changes && a.enabled_tools.includes('god_shell')).map(agentLabel)
+  // An agent may have its own provider, or one to fall back to.
+  const outside = [settings.llm_provider, ...active.flatMap((a) => [a.provider, a.fallback_provider])].includes('openrouter')
+  const next = !settings.enabled
+    ? null
+    : status.run
+      ? 'Checking now.'
+      : schedule.schedule_enabled && schedule.next_run_at
+        ? `Next check ${formatWhen(schedule.next_run_at)}.`
+        : 'No check is scheduled.'
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      {!settings.enabled && (
+        <p className="font-medium">The AI agents are switched off, so no host is inspected again.</p>
+      )}
+      {settings.enabled && !status.run && last?.status === 'error' && (
+        <p>
+          <span className="font-medium text-red-600 dark:text-red-400">The last run failed.</span> What you see may be older.{' '}
+          <Link to={`/ai/runs/${last.id}`} className="underline underline-offset-2">
+            See what happened
+          </Link>
+        </p>
+      )}
+      {god.length > 0 && (
+        <p>
+          <span className="font-medium text-red-600 dark:text-red-400">God tool on:</span> {god.join(', ')} can run any command
+          on a host.
+        </p>
+      )}
+      <p className="break-words text-fg-muted">
+        Model: {settings.llm_model}, {outside ? 'with OpenRouter, so data leaves your network' : 'on your own model server'}.
+        {next && ` ${next}`}
+      </p>
+    </div>
+  )
+}
+
 function Agents({ data }: { data: OverviewProblems }) {
   return (
     <Card className="flex flex-col gap-4 p-5">
@@ -205,6 +255,7 @@ function Agents({ data }: { data: OverviewProblems }) {
           ))}
         </ol>
       )}
+      <AiFacts />
       <Link to="/ai/workflow" className={`${quietButton} mt-auto`}>
         Open the agents' workflow
       </Link>
@@ -244,7 +295,7 @@ function Hosts({ hosts }: { hosts: HostState[] }) {
   )
 }
 
-/** The beta Overview: what needs you, why and how Banana knows. `children` are the setup offer and what waits
+/** The new Overview: what needs you, why and how Banana knows. `children` are the setup offer and what waits
  * for an answer, which both Overviews show. */
 export function OverviewBeta({ children }: { children?: ReactNode }) {
   const { data, isError } = useOverviewProblems()
@@ -285,7 +336,6 @@ export function OverviewBeta({ children }: { children?: ReactNode }) {
         </>
       )}
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-fg-muted">
-        This Overview is a beta.
         <button
           type="button"
           className="font-medium text-fg hover:underline disabled:opacity-50"

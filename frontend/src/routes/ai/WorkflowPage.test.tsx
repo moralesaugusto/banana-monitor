@@ -206,6 +206,35 @@ describe('WorkflowPage', () => {
     expect(await screen.findByLabelText('discoverer active')).toBeInTheDocument()
   })
 
+  it('plays an invented example when nothing has run, from a link too', async () => {
+    const names = ['discoverer', 'bellaco', 'sinverguenza', 'reporter']
+    server.use(
+      http.get('/api/ai-mode/agents', () => HttpResponse.json(names.map((name, i) => agent(i + 1, name)))),
+      http.get('/api/ai-mode/status', () =>
+        HttpResponse.json({
+          ai_enabled: false, run: null, last_run: null, schedule,
+          agents: names.map((name) => ({ name, display_name: null, enabled: true, state: 'stopped', queued: 0 })),
+        }),
+      ),
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/ai/workflow?example=1']}>
+          <WorkflowPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Example run')).toBeInTheDocument()
+    expect(screen.getByText(/are invented/)).toBeInTheDocument()
+    const position = screen.getByLabelText('Position in the replay')
+    fireEvent.change(position, { target: { value: position.getAttribute('max') } })
+    expect(await screen.findByText('Checked 8 devices, found 6 problems.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Read its report' })).toHaveAttribute('href', '/reports?example=1')
+    await userEvent.click(screen.getByRole('button', { name: 'Close the replay' }))
+    expect(await screen.findByRole('button', { name: 'Watch an example' })).toBeInTheDocument()
+  })
+
   it('puts an agent after the last one it hears from, and one nobody talks to below the start', () => {
     const agents = [agent(1, 'a'), agent(2, 'b'), agent(3, 'c'), agent(4, 'alone')] as unknown as Agent[]
     const at = defaultPositions(agents, 'a', [
