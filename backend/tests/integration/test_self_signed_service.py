@@ -2,10 +2,14 @@
 
 import asyncio
 import socket
+import ssl
 from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import h2.config
+import h2.connection
+import h2.events
 import pytest
 import pytest_asyncio
 import uvicorn
@@ -117,3 +121,30 @@ async def test_a_web_server_that_answers_is_up(
     with patch.object(HttpTcpPlugin, "_get", AsyncMock(return_value=Response(status))):
         result = await HttpTcpPlugin().poll(config, None, TARGET)
     assert (result.success, result.error_message) == (up, note)
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_speaks_only_http2_is_up(tmp_path: Path) -> None:
+    """As unbound does for DNS over HTTPS: HTTP/1.1 gets no answer, and the start page is a 404."""
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if writer.get_extra_info("ssl_object").selected_alpn_protocol() == "h2":
+            conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=False))
+            conn.initiate_connection()
+            writer.write(conn.data_to_send())
+            while data := await reader.read(65535):
+                for event in conn.receive_data(data):
+                    if isinstance(event, h2.events.RequestReceived):
+                        conn.send_headers(event.stream_id, [(":status", "404")], end_stream=True)
+                writer.write(conn.data_to_send())
+        writer.close()
+
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(*ensure_self_signed_certificate(tmp_path / "certs"))
+    context.set_alpn_protocols(["h2"])
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=context)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        result = await HttpTcpPlugin().poll({"url": f"https://127.0.0.1:{port}"}, None, TARGET)
+    assert result.success is True
+    assert "status code 404" in (result.error_message or "")

@@ -10,7 +10,7 @@ What changed in each release, in short. The newest is first.
 - The AI Workflow and the Agents list fit a phone, at a readable size.
 - Fixed: a Windows host that also answers on SSH was only tried over SSH, so reports left it out or had wrong facts about it.
 - Fixed: a report could show its analysis as raw JSON, and a run and its report could give a different number of problems.
-- Fixed: a web server that answered with 404 or asked for a login was reported as "does not answer".
+- Fixed: a web server that answered with 404, asked for a login or speaks only HTTP/2 was reported as "does not answer".
 
 ## [1.8.7] - 2026-12-19
 

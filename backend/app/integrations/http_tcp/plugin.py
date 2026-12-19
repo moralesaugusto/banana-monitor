@@ -121,7 +121,8 @@ class HttpTcpPlugin:
         return PollResult(success=True, latency_ms=latency_ms, error_message=note)
 
     async def _get(self, cfg: HttpTcpConfig, verify: bool) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=cfg.timeout_seconds, verify=verify) as client:
+        # Some servers, such as a DNS-over-HTTPS one, speak only HTTP/2 and hang up on anything else.
+        async with httpx.AsyncClient(timeout=cfg.timeout_seconds, verify=verify, http2=True) as client:
             return await client.get(cfg.url)  # type: ignore[arg-type]
 
     async def _poll_tcp(self, cfg: HttpTcpConfig) -> PollResult:
