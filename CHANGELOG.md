@@ -2,6 +2,13 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.9.0] - 2026-12-18
+
+- New, as a beta: an Overview that starts with what needs you. Each problem is in plain words, with why it matters, what was read on which host and how to fix it. Turn it on from Overview or under Settings > General, and switch back any time.
+- The new Overview also shows what each agent did in the last run, and says openly which hosts nobody could assess.
+- Reports start with the main problems, each listed once with its hosts.
+- Fixed: a report could repeat the same addresses over and over.
+
 ## [1.8.5] - 2026-12-18
 
 - Fixed: the Health Inspector and Security Investigator never tried logins from the agents' credential pool on hosts without an integration.

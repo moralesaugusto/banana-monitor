@@ -50,3 +50,40 @@ export function useHealthTrend() {
     refetchInterval: 60_000,
   })
 }
+
+export type ProblemLevel = 'urgent' | 'soon' | 'later'
+
+export interface Problem {
+  key: string
+  level: ProblemLevel
+  title: string
+  why: string
+  fix: string
+  found_by: string[]
+  evidence: { host: string; ip: string | null; device_id: number | null; proof: string; run_id: number | null }[]
+}
+
+export interface HostState {
+  device_id: number
+  name: string
+  ip: string | null
+  state: 'down' | ProblemLevel | 'ok' | 'outside' | 'not_assessed'
+  label: string
+}
+
+export interface OverviewProblems {
+  problems: Problem[]
+  hosts: HostState[]
+  agents: { name: string; label: string; did: string }[]
+  last_checked: string | null
+  last_run_seconds: number | null
+}
+
+/** What is wrong now in plain words, with the evidence, and what the agents did in their last run. */
+export function useOverviewProblems() {
+  return useQuery({
+    queryKey: ['overview', 'problems'],
+    queryFn: () => api.get<OverviewProblems>('/overview/problems'),
+    refetchInterval: 15_000,
+  })
+}

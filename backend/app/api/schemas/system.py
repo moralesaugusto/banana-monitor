@@ -21,6 +21,7 @@ class DiscoverySettingsRead(BaseModel):
     auto_accept_services: bool
     dns_server: str
     setup_dismissed: bool
+    overview_beta: bool
     nmap_installed: bool = Field(default_factory=lambda: shutil.which("nmap") is not None)
     """Read-only: whether the nmap program is on this machine (the wizard suggests installing it)."""
 
@@ -40,6 +41,7 @@ class DiscoverySettingsUpdate(BaseModel):
     auto_accept_services: bool | None = None
     dns_server: str | None = Field(default=None, max_length=253, pattern=r"^[A-Za-z0-9.:_-]*$")
     setup_dismissed: bool | None = None
+    overview_beta: bool | None = None
 
 
 class InternetAccess(BaseModel):

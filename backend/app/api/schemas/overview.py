@@ -1,3 +1,6 @@
+import datetime
+from typing import Literal
+
 from pydantic import BaseModel
 
 from app.api.schemas.alerts import AlertStateRead
@@ -42,3 +45,49 @@ class OverviewSummary(BaseModel):
     integrations_error: int
     firing_alerts: list[AlertStateRead]
     recent_events: list[EventRead]
+
+
+class ProblemEvidence(BaseModel):
+    host: str
+    ip: str | None
+    device_id: int | None
+    proof: str
+    """What was read, as it was recorded."""
+    run_id: int | None
+    """The AI run whose trace shows how it was found; None for a monitoring alert."""
+
+
+class Problem(BaseModel):
+    key: str
+    level: Literal["urgent", "soon", "later"]
+    title: str
+    why: str
+    fix: str
+    found_by: list[str]
+    evidence: list[ProblemEvidence]
+
+
+class HostState(BaseModel):
+    device_id: int
+    name: str
+    ip: str | None
+    state: Literal["down", "urgent", "soon", "later", "ok", "outside", "not_assessed"]
+    """`ok` needs a login; `outside` was only looked at from the network, with nothing found."""
+    label: str
+
+
+class AgentResult(BaseModel):
+    name: str
+    label: str
+    did: str
+
+
+class OverviewProblems(BaseModel):
+    """What the new Overview shows: what is wrong now, where, and what the agents did in their last run."""
+
+    problems: list[Problem]
+    hosts: list[HostState]
+    agents: list[AgentResult]
+    last_checked: datetime.datetime | None
+    """When the last finished run ended."""
+    last_run_seconds: int | None

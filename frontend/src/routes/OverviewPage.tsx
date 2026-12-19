@@ -20,6 +20,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { SummaryTile } from '../components/SummaryTile'
 import { formatDuration, formatPause } from '../lib/format'
 import { useDoneSteps } from '../lib/setupSteps'
+import { OverviewBeta } from './OverviewBeta'
 
 type Overview = NonNullable<ReturnType<typeof useOverview>['data']>
 
@@ -320,9 +321,33 @@ function AttentionList({ attention }: { attention: Attention }) {
 
 export function OverviewPage() {
   const { data, isLoading } = useOverview()
+  const { data: settings, isPending } = useDiscoverySettings()
+  const update = useUpdateDiscoverySettings()
+  if (isPending) return <p className="text-fg-muted">Loading…</p>
+  if (settings?.overview_beta) {
+    return (
+      <OverviewBeta>
+        {!settings.setup_dismissed && <SetupOffer />}
+        {data?.attention && <AttentionList attention={data.attention} />}
+      </OverviewBeta>
+    )
+  }
   return (
     <div>
-      <PageHeader title="Overview" description="What's broken right now, and why." />
+      <PageHeader
+        title="Overview"
+        description="What's broken right now, and why."
+        actions={
+          <button
+            type="button"
+            className="rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-fg hover:bg-fg-subtle/10 disabled:opacity-50"
+            disabled={update.isPending}
+            onClick={() => update.mutate({ overview_beta: true })}
+          >
+            Try the new Overview (beta)
+          </button>
+        }
+      />
       <SetupOffer />
       {data?.attention && <AttentionList attention={data.attention} />}
       {isLoading || !data ? <p className="mt-6 text-fg-muted">Loading…</p> : <Dashboard data={data} />}

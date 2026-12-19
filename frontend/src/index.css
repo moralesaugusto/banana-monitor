@@ -99,6 +99,10 @@
   --color-accent-soft-strong: var(--accent-soft-strong);
   --color-on-accent: var(--on-accent);
 
+  /* The brand yellow: one panel on the beta Overview. Never a status color. */
+  --color-banana: #ffd21f;
+  --color-on-banana: #141204;
+
   --radius-control: 0.75rem;
   --radius-card: 1rem;
 }

@@ -21,6 +21,7 @@ from app.reports.builder import (
     delta_markdown,
     snapshot_markdown,
 )
+from app.reports.problems import group_problems, host_list
 from app.telegram.bot import notify_report_saved
 
 ALL_NETWORKS = "All networks"
@@ -79,9 +80,30 @@ async def collect_scopes(databases: Databases, run_id: int | None) -> list[Scope
     return scopes
 
 
-def _demote_headings(narrative: str) -> str:
-    """A model's own '# Title' would outrank the report's sections; keep its headings below them."""
-    return re.sub(r"^#{1,3} ", "### ", narrative.strip(), flags=re.MULTILINE)
+_IP = r"\d{1,3}(?:\.\d{1,3}){3}"
+
+
+def _tidy(narrative: str) -> str:
+    """A model's own '# Title' would outrank the report's sections, so its headings stay below them, and one
+    that repeats the section's name goes. A small model also gets stuck repeating a list of addresses; each is
+    kept once."""
+    text = re.sub(r"\A#{1,6} Analysis\s*\n", "", narrative.strip(), flags=re.IGNORECASE)
+    text = re.sub(r"^#{1,3} ", "### ", text.strip(), flags=re.MULTILINE)
+    return re.sub(
+        rf"{_IP}(?:, *{_IP})+", lambda m: ", ".join(dict.fromkeys(re.split(r", *", m[0]))), text
+    )
+
+
+def _main_problems(devices: list[dict[str, Any]], run_id: int | None) -> list[str]:
+    """What this run found, written by code: one line per problem with its hosts."""
+    lines = ["", "## Main problems", ""]
+    problems = group_problems(devices, run_id)
+    if not problems:
+        return [*lines, "This run recorded no problems. Hosts it could not assess are listed under Coverage."]
+    for p in problems:
+        why = f" {p['why']}" if p["why"] else ""
+        lines.append(f"- **{p['level'].capitalize()}**: {p['title']}. Found on: {host_list(p)}.{why}")
+    return lines
 
 
 def _unassessed(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -106,8 +128,9 @@ def _network_markdown(
 ) -> str:
     snap = scope.snapshot
     lines = [f"Run #{run_id}. Scope: {scope.name}." if run_id else f"Scope: {scope.name}."]
+    lines += _main_problems(snap["devices"], run_id)
     if narrative:
-        lines += ["", "## Analysis", "", _demote_headings(narrative)]
+        lines += ["", "## Analysis", "", _tidy(narrative)]
     lines += [
         "",
         snapshot_markdown(snap).rstrip(),
@@ -120,8 +143,9 @@ def _network_markdown(
 def _rollup_markdown(scopes: list[Scope], run_id: int | None, narrative: str | None, notes: list[str]) -> str:
     devices = [d for s in scopes for d in s.snapshot["devices"]]
     lines = [f"Run #{run_id}. Scope: all networks the run covered." if run_id else "Scope: all networks."]
+    lines += _main_problems(devices, run_id)
     if narrative:
-        lines += ["", "## Analysis", "", _demote_headings(narrative)]
+        lines += ["", "## Analysis", "", _tidy(narrative)]
     lines += ["", "## Networks", "", "| Network | Hosts | Up | Down | Partial | Unknown | Worst finding |"]
     lines.append("|---|---|---|---|---|---|---|")
     for scope in scopes:
@@ -161,8 +185,9 @@ def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
     hosts nobody assessed, per network, plus each agent's closing summary."""
     out = [
         "Run-end summary request. The run has finished and the platform is building one report per network "
-        "with every host's inventory, findings and changes, so do not repeat tables or call "
-        "get_status_delta. From the digest below write a short Markdown analysis: what matters most (worst "
+        "with every problem, the hosts it is on, the inventory and the changes, so do not repeat tables or "
+        "host lists (name at most three hosts per problem) or call get_status_delta. From the digest below "
+        "write a short Markdown analysis: what matters most (worst "
         "findings first), what is at risk, which hosts were not assessed, and prioritised recommendations. "
         "Use only the digest; never invent findings or numbers; say plainly if nothing notable was found. "
         "Then call save_report once with a title and that Markdown, and reply with one sentence."
@@ -174,12 +199,9 @@ def run_digest(scopes: list[Scope], summaries: dict[str, str]) -> str:
             f"\nNetwork {scope.name}: {len(devices)} hosts ({dc['up']} up, {dc['down']} down, "
             f"{dc['unknown']} not monitored yet, which does not mean down)."
         )
-        serious = sorted(
-            ((f, d) for d in devices for f in d["findings"] if f["severity"] != "info"),
-            key=lambda r: SEVERITY_RANK.get(r[0]["severity"], 9),
-        )[:15]
         out += [
-            f"- {f['severity']} on {d['name']} ({d['ip']}): {f['title']}. {f['detail']}" for f, d in serious
+            f"- {p['level']}: {p['title']} ({host_list(p)}). For example {p['evidence'][0]['proof']}"
+            for p in group_problems(devices)[:15]
         ]
         missing = _unassessed(devices)
         if missing:

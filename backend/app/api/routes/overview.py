@@ -6,7 +6,14 @@ from sqlalchemy import func, select
 from app.api.deps import AppSession, MetricsSession
 from app.api.schemas.alerts import AlertStateRead
 from app.api.schemas.events import EventRead
-from app.api.schemas.overview import Attention, HealthBucket, HealthTrend, OverviewSummary, StatusCounts
+from app.api.schemas.overview import (
+    Attention,
+    HealthBucket,
+    HealthTrend,
+    OverviewProblems,
+    OverviewSummary,
+    StatusCounts,
+)
 from app.domain.enums import AlertState, CandidateStatus, CandidateType, EntityType, IntegrationStatus
 from app.domain.metrics_models import CheckResult
 from app.domain.models import (
@@ -21,6 +28,7 @@ from app.domain.models import (
     Service,
     utcnow,
 )
+from app.reports.current import current_problems
 
 router = APIRouter(prefix="/overview", tags=["overview"])
 
@@ -51,6 +59,12 @@ async def get_health_trend(session: MetricsSession) -> HealthTrend:
             )
         )
     return HealthTrend(buckets=buckets)
+
+
+@router.get("/problems", response_model=OverviewProblems)
+async def get_problems(session: AppSession) -> OverviewProblems:
+    """What is wrong now in plain words, with the evidence, and what the agents did in their last run."""
+    return OverviewProblems.model_validate(await current_problems(session))
 
 
 async def _status_counts(session: AppSession, model: type[Device] | type[Service]) -> StatusCounts:

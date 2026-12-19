@@ -91,6 +91,7 @@ async def build_snapshot(databases: Databases) -> dict[str, Any]:
 
         device_rows = [
             {
+                "id": d.id,
                 "name": d.display_name,
                 "os": newest_title(d.primary_ip, "os"),
                 "updates": newest_title(d.primary_ip, "patch"),

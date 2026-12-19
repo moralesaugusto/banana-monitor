@@ -789,32 +789,38 @@ LOGIN_TOOLS = ("host_facts", "ssh_readonly", "winrm_readonly", "proxmox_get", "g
 finding needs."""
 
 
-async def _read_from_inside(session: Any, run_id: int, ip: str) -> bool:
+async def hosts_read_inside(session: Any, run_id: int) -> dict[str, set[str]]:
+    """Per agent, the addresses it logged in to in this run."""
     steps = await session.scalars(
         select(AiRunStep).where(
             AiRunStep.run_id == run_id, AiRunStep.kind == "tool", AiRunStep.name.in_(LOGIN_TOOLS)
         )
     )
-    ids: set[Any] = set()
+    hosts: dict[str, set[str]] = {}
     for step in steps:
         request, response = step.request or {}, step.response
         if not isinstance(request, dict) or not isinstance(response, dict) or "error" in response:
             continue
-        if ip in (request.get("ip"), request.get("host")):
-            return True
+        read = {request.get("ip"), request.get("host")}
         if request.get("integration_id") is not None:
-            ids.add(request["integration_id"])
-    for integration_id in ids:
-        try:
-            integration = await session.get(Integration, int(integration_id))
-        except (TypeError, ValueError):
-            continue
-        if integration is None:
-            continue
-        device = await session.get(Device, integration.config.get("device_id", -1))
-        if ip in (integration.config.get("host"), device.primary_ip if device else None):
-            return True
-    return False
+            read |= await _integration_addresses(session, request["integration_id"])
+        hosts.setdefault(step.agent or "", set()).update(str(ip) for ip in read if ip)
+    return hosts
+
+
+async def _integration_addresses(session: Any, integration_id: Any) -> set[str | None]:
+    try:
+        integration = await session.get(Integration, int(integration_id))
+    except (TypeError, ValueError):
+        return set()
+    if integration is None:
+        return set()
+    device = await session.get(Device, integration.config.get("device_id", -1))
+    return {integration.config.get("host"), device.primary_ip if device else None}
+
+
+async def _read_from_inside(session: Any, run_id: int, ip: str) -> bool:
+    return any(ip in hosts for hosts in (await hosts_read_inside(session, run_id)).values())
 
 
 async def record_finding(

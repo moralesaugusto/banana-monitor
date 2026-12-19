@@ -8,7 +8,7 @@ from app.db.session import get_databases
 from app.domain.enums import AlertState, EntityType
 from app.domain.models import AiRun, AiRunStep, AlertStateRow, HostFinding
 from app.llm.agent_tools import AgentToolError, dispatch
-from app.reports.run_report import collect_scopes, save_run_reports
+from app.reports.run_report import collect_scopes, run_digest, save_run_reports
 
 
 async def _network(client: AsyncClient, name: str, cidr: str) -> int:
@@ -263,3 +263,25 @@ async def test_os_patch_and_health_need_a_login_to_that_host_in_this_run(client:
     await _logged_in(databases, run_id, "10.0.0.5")
     ok = await record(health("10.0.0.5"))
     assert ok["recorded"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_report_and_the_digest_name_each_host_once_per_problem(client: AsyncClient) -> None:
+    databases = get_databases()
+    lab = await _network(client, "Lab", "10.0.0.0/24")
+    run_id = await _run(databases, [])
+    for last in (5, 6):
+        await _device(client, f"web{last}", f"10.0.0.{last}", lab)
+        await _finding(databases, run_id, f"10.0.0.{last}", "patch", f"{last} pending updates", "medium")
+    scopes = await collect_scopes(databases, run_id)
+    digest = run_digest(scopes, {})
+    line = "2 hosts have updates waiting to be installed"
+    assert digest.count(line) == 1 and "web5 (10.0.0.5), web6 (10.0.0.6)" in digest
+
+    stuck = "## Analysis\n## Worst\nUpdates on " + "10.0.0.5, 10.0.0.6, " * 40 + "10.0.0.5."
+    (report_id,) = await save_run_reports(databases, run_id, scopes, stuck, [])
+    content = (await client.get(f"/api/reports/{report_id}")).json()["content"]
+    main = content.split("## Main problems")[1].split("## Analysis")[0]
+    assert f"- **Soon**: {line}. Found on: web5 (10.0.0.5), web6 (10.0.0.6)." in main
+    assert content.count("Analysis") == 1, "the model's own heading repeats the section's"
+    assert "### Worst\nUpdates on 10.0.0.5, 10.0.0.6." in content

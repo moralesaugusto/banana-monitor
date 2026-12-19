@@ -192,6 +192,29 @@ function AiModeCard() {
   )
 }
 
+function BetaCard({ enabled }: { enabled: boolean }) {
+  const update = useUpdateDiscoverySettings()
+  return (
+    <Card className="p-4">
+      <div className="text-sm font-medium text-fg">Beta screens</div>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={update.isPending}
+          onChange={(e) => update.mutate({ overview_beta: e.target.checked })}
+        />
+        Use the new Overview
+      </label>
+      <p className="mt-1 text-xs text-fg-muted">
+        It starts with the problems that need you, in plain words and with the evidence for each. You can switch back here
+        or on the screen itself at any time.
+      </p>
+      {update.isError && <p className="mt-1 text-xs text-red-600">Failed to save the setting.</p>}
+    </Card>
+  )
+}
+
 function AccountCard() {
   return (
     <Card className="p-4">
@@ -221,6 +244,7 @@ export function SystemPage() {
         {settings && (
           <>
             <ScanCard settings={settings} />
+            <BetaCard enabled={settings.overview_beta} />
             <AiModeCard />
             <TelegramCard />
             <AccountCard />

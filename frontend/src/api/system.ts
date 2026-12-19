@@ -16,6 +16,8 @@ export interface DiscoverySettings {
   auto_accept_services: boolean
   dns_server: string
   setup_dismissed: boolean
+  /** Overview shows the new beta screen instead of the classic dashboard. */
+  overview_beta: boolean
 }
 
 export interface ScanOverview {
