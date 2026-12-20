@@ -152,8 +152,10 @@ def test_every_example_command_in_the_inspector_prompts_is_allowed() -> None:
 def test_tajonaso_keeps_its_current_wording_untouched_by_this_move() -> None:
     assert TAJONASO_PROMPT.startswith("Offensive security tester for hosts on this LAN")
     assert TAJONASO_PROMPT.endswith(
-        "Final answer after saving: one short sentence confirming the report was saved."
+        "Final answer: one short sentence confirming the report was saved."
     )
+    # The PHASE-structured rewrite that reaches exploitation (metasploit psexec on a recovered SMB admin).
+    assert "ENUMERATE AND EXPLOIT" in TAJONASO_PROMPT
     assert "Opportunities to improve" not in TAJONASO_PROMPT  # dropped from the prompt on 2026-11-13
 
 

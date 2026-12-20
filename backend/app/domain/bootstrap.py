@@ -341,6 +341,9 @@ async def _seed_tajonaso(session: AsyncSession) -> None:
                 enabled=False,  # offensive testing: an administrator switches it on deliberately
                 role="Offensive security testing against the LAN via HexStrike AI",
                 system_prompt=TAJONASO_PROMPT,
+                # Its web tools (httpx, nuclei over HexStrike) take a URL, not a bare IP, so it is let off
+                # the single-IP scope check - the feature exists for exactly this agent (see models.py).
+                allow_any_target=True,
                 provider="ollama",
                 model_override="gpt-oss:20b",
                 enabled_tools=[*(t["name"] for t in tools), "save_report"],

@@ -2,6 +2,11 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.9] - 2026-12-20
+
+- New: an agent can be allowed to aim its tools at a web address (a URL, host name or host:port), not only a single IP, so web-facing checks reach a real service. Off by default.
+- A run is now refused up front, with a clear message, when the tools it needs are on a server that is not answering, instead of starting and failing at every step.
+
 ## [1.8.8] - 2026-12-19
 
 - New: Banana reads Windows hosts itself when a run starts, over WinRM, as it already did for Linux: version, pending updates, memory, disks and pending restart.

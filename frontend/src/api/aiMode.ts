@@ -383,6 +383,7 @@ export interface Agent {
   require_approval: ApprovalMode
   enabled: boolean
   allow_changes: boolean
+  allow_any_target?: boolean
   credential_scope?: CredentialScope
   credential_scope_ids?: number[]
   workflow_x?: number | null

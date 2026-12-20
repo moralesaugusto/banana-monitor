@@ -72,13 +72,15 @@ async def run_custom_tool(
     arguments: dict[str, Any],
     mcp_url_override: str | None = None,
     mcp_timeout_seconds: float = 0.0,
+    skip_target_scope: bool = False,
 ) -> Any:
     scope_note: dict[str, Any] = {}
-    for key in _TARGET_KEYS:
-        if key in arguments:
-            ip, _, in_scope = await _validate_target(databases, str(arguments[key]))
-            arguments[key] = ip
-            scope_note = scope_note or _scope_note(ip, in_scope)
+    if not skip_target_scope:
+        for key in _TARGET_KEYS:
+            if key in arguments:
+                ip, _, in_scope = await _validate_target(databases, str(arguments[key]))
+                arguments[key] = ip
+                scope_note = scope_note or _scope_note(ip, in_scope)
     check_guardrails(guardrails, string_values(arguments))
 
     if tool.kind == "command":
@@ -196,6 +198,16 @@ async def list_mcp_tools(mcp_url: str, timeout: float) -> McpListing:
 async def list_mcp_tool_names(mcp_url: str, timeout: float) -> set[str]:
     """The tool names an MCP server offers."""
     return {t["name"] for t in (await list_mcp_tools(mcp_url, timeout)).tools}
+
+
+async def mcp_reachable(mcp_url: str, timeout: float) -> str | None:
+    """None if the server completes the MCP handshake, else a short reason it did not. Calls no tool."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await _mcp_handshake(client, mcp_url)
+        return None
+    except (httpx.HTTPError, json.JSONDecodeError, AgentToolError) as exc:
+        return str(exc) if isinstance(exc, AgentToolError) else type(exc).__name__
 
 
 async def _call_mcp(

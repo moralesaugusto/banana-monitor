@@ -52,6 +52,7 @@ from app.llm.agent import (
 )
 from app.llm.agent_tools import _ALLOWED_FLAG, ALL_TOOL_NAMES, TOOL_SCHEMAS
 from app.llm.credential_pool import SAFEGUARD_LABELS
+from app.llm.custom_tools import mcp_reachable
 from app.llm.orchestrator import get_context, run_agent
 from app.llm.schedule import next_targets
 from app.llm.tool_availability import tool_availability
@@ -276,6 +277,34 @@ async def start_run(payload: AiRunStart, session: AppSession) -> AiRunSummary:
         return await _start_run_locked(payload, session)
 
 
+MCP_PREFLIGHT_TIMEOUT_SECONDS = 5.0
+
+
+async def _preflight_mcp(session: AppSession, entry_agent: str) -> None:
+    """Before an MCP-backed agent starts a run, confirm its MCP server answers, so a down tool backend
+    fails fast with a clear message instead of erroring on every tool call mid-run (internal notes)."""
+    agent = await session.scalar(select(AiAgent).where(AiAgent.name == entry_agent))
+    if agent is None or not agent.enabled:
+        return
+    mcp_tools = (
+        await session.scalars(
+            select(AiCustomTool).where(AiCustomTool.kind == "mcp", AiCustomTool.name.in_(agent.enabled_tools))
+        )
+    ).all()
+    if not mcp_tools:
+        return
+    override = (agent.mcp_url_override or "").strip()
+    urls = {override} if override else {t.mcp_url for t in mcp_tools if t.mcp_url}
+    for url in sorted(urls):
+        reason = await mcp_reachable(url, MCP_PREFLIGHT_TIMEOUT_SECONDS)
+        if reason is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Agent {entry_agent!r} needs the MCP server at {url}, but it did not answer "
+                f"({reason}). Start the server and try again.",
+            )
+
+
 async def _start_run_locked(payload: AiRunStart, session: AppSession) -> AiRunSummary:
     databases = get_databases()
     discovery = await ensure_default_discovery_settings(session)
@@ -289,6 +318,8 @@ async def _start_run_locked(payload: AiRunStart, session: AppSession) -> AiRunSu
         raise HTTPException(status_code=409, detail="An AI Mode run is already in progress")
 
     settings = await ensure_default_ai_mode_settings(session)
+    if not payload.dry_run:
+        await _preflight_mcp(session, payload.entry_agent or settings.schedule_entry_agent)
     targets = payload.targets
     new_cursor: int | None = None
     if not targets:

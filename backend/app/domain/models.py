@@ -715,6 +715,11 @@ class AiAgent(Base, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(default=True)
     allow_changes: Mapped[bool] = mapped_column(default=False)
     """May hold tools that change a host (inspect_tools.MUTATING_TOOLS); each such call waits for a human."""
+    allow_any_target: Mapped[bool] = mapped_column(default=False)
+    """Skips the single-IP target-scope check for this agent's custom (MCP) tool calls, so a target may be
+    a URL, hostname or ip:port passed straight through to the tool. Web tools (httpx, nuclei over HexStrike)
+    need a scheme and port, which the IP-only check rejects - see internal notes. Off by default, so the
+    other agents stay inside the configured-network scope; meant for an offensive agent (tajonaso)."""
     credential_scope: Mapped[str] = mapped_column(default="bound")
     """Which stored credentials the host-inspection tools may try: 'bound' (only integrations bound to
     the target host - the original behavior), 'pool' (also the credential pool) or 'selected' (also, but

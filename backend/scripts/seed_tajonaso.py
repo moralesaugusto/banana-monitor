@@ -59,6 +59,7 @@ async def _upsert_tajonaso(session, tool_names: list[str]) -> None:
         mcp_url_override=HEXSTRIKE_MCP_URL,
         mcp_timeout_seconds=120.0,
         max_iterations=30,
+        allow_any_target=True,  # web tools (httpx, nuclei) take a URL, not a bare IP - see models.py
         subscribes=[],
         publishes=[],
         require_approval="none",

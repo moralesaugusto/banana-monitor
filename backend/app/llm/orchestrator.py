@@ -93,6 +93,8 @@ class AgentCfg:
     mcp_timeout_seconds: float = 0.0
     """0 uses custom_tools.MCP_TIMEOUT_SECONDS."""
     allow_changes: bool = False
+    allow_any_target: bool = False
+    """Skip the single-IP target-scope check for this agent's MCP tool calls (lets web tools take a URL)."""
     llm_timeout_seconds: float = 0.0
     """0 uses the run's default model call timeout."""
     max_run_minutes: float = 0.0
@@ -460,6 +462,7 @@ async def _run_tool(
                 arguments,
                 cfg.mcp_url_override,
                 cfg.mcp_timeout_seconds,
+                cfg.allow_any_target,
             )
         elif name == "save_report" and ctx.capture_narrative:
             ctx.narrative = str(arguments.get("content") or "").strip() or None
@@ -942,6 +945,7 @@ async def run_agent(databases: Databases, run_id: int) -> None:
                 publishes=a["publishes"],
                 require_approval=a["require_approval"],
                 allow_changes=a.get("allow_changes", False),
+                allow_any_target=a.get("allow_any_target", False),
                 llm_timeout_seconds=float(a.get("llm_timeout_seconds") or 0),
                 max_run_minutes=float(a.get("max_run_minutes") or 0),
                 credential_id=a.get("credential_id"),

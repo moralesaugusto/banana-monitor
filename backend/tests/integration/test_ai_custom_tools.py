@@ -601,3 +601,27 @@ async def test_testing_all_custom_tools_covers_every_enabled_one_and_reports_eac
     assert by_name["good_tool"]["ok"] is True
     assert by_name["broken_tool"]["ok"] is False and "nc is not installed" in by_name["broken_tool"]["detail"]
     assert {tuple(c) for c in calls} == {("nmap", "127.0.0.1"), ("nc", "127.0.0.1")}
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_url_target_needs_allow_any_target(client: AsyncClient) -> None:
+    """A web MCP tool (httpx, nuclei) is given a URL, not a bare IP. The single-IP scope check rejects
+    it; skip_target_scope (set per agent via allow_any_target) passes the URL through unchanged."""
+    tool = AiCustomTool(
+        name="httpx_probe", description="d", kind="mcp", command=[],
+        mcp_url="http://mcp.local/mcp", mcp_tool="httpx", parameters={},
+    )
+    databases = get_databases()
+    url = "http://127.0.0.1:8888"
+
+    with pytest.raises(AgentToolError, match="single IP"):
+        await custom_tools.run_custom_tool(databases, tool, [], {"target": url})
+
+    with patch.object(
+        custom_tools, "_call_mcp", AsyncMock(return_value={"is_error": False, "output": "ok"})
+    ) as call:
+        result = await custom_tools.run_custom_tool(
+            databases, tool, [], {"target": url}, skip_target_scope=True
+        )
+    assert result["output"] == "ok"
+    assert call.await_args.args[1]["target"] == url  # URL reaches the tool unchanged, not forced to an IP

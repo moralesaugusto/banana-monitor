@@ -52,6 +52,7 @@ export const EMPTY: AgentInput = {
   require_approval: 'none',
   enabled: true,
   allow_changes: false,
+  allow_any_target: false,
   credential_scope: 'bound',
   credential_scope_ids: [],
   fallback_provider: '',
@@ -70,6 +71,7 @@ export const splitList = (text: string) =>
 export function toInput(agent: Agent | AgentInput): AgentInput {
   const { name, display_name, role, system_prompt, base_url, model_override, temperature, max_iterations, enabled_tools } = agent
   const { subscribes, publishes, require_approval, enabled, allow_changes, provider, credential_id, mcp_url_override } = agent
+  const allow_any_target = agent.allow_any_target ?? false
   const llm_timeout_seconds = agent.llm_timeout_seconds ?? 0
   const max_run_minutes = agent.max_run_minutes ?? 0
   const mcp_timeout_seconds = agent.mcp_timeout_seconds ?? 0
@@ -84,7 +86,7 @@ export function toInput(agent: Agent | AgentInput): AgentInput {
   const fallback_credential_id = agent.fallback_credential_id ?? null
   return {
     name, display_name, role, system_prompt, base_url, model_override, temperature, max_iterations, enabled_tools,
-    subscribes, publishes, require_approval, enabled, allow_changes, provider, credential_id, llm_timeout_seconds,
+    subscribes, publishes, require_approval, enabled, allow_changes, allow_any_target, provider, credential_id, llm_timeout_seconds,
     max_run_minutes, mcp_url_override, mcp_timeout_seconds, memory_max_entries_override, memory_max_content_chars_override,
     memory_max_inject_chars_override, fallback_provider, fallback_base_url, fallback_model, fallback_credential_id,
     credential_scope, credential_scope_ids,

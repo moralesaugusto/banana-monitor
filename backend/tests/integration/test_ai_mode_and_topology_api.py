@@ -630,3 +630,39 @@ async def test_services_recorded_counts_what_scan_host_saved(client: AsyncClient
 
     [summary] = (await client.get("/api/ai-mode/runs")).json()
     assert summary["services_recorded"] == 6
+
+
+async def test_preflight_refuses_run_when_entry_agent_mcp_server_is_down(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.put("/api/ai-mode/settings", json={"enabled": True})
+    tool = {
+        "name": "mcp_scan", "description": "d", "kind": "mcp",
+        "mcp_url": "http://10.0.0.9:9/mcp", "mcp_tool": "scan",
+    }
+    assert (await client.post("/api/ai-mode/custom-tools", json=tool)).status_code == 201
+    created = await client.post(
+        "/api/ai-mode/agents", json={"name": "attacker", "enabled": True, "enabled_tools": ["mcp_scan"]}
+    )
+    assert created.status_code == 201
+    agent_id = created.json()["id"]
+
+    async def fake_agent(databases: object, run_id: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.routes.ai_mode.run_agent", fake_agent)
+
+    async def down(url: str, timeout: float) -> str:
+        return "ConnectError"
+
+    monkeypatch.setattr("app.api.routes.ai_mode.mcp_reachable", down)
+    refused = await client.post(f"/api/ai-mode/agents/{agent_id}/start", json={"targets": ["10.0.0.5"]})
+    assert refused.status_code == 409
+    assert "http://10.0.0.9:9/mcp" in refused.json()["detail"]
+
+    async def up(url: str, timeout: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.routes.ai_mode.mcp_reachable", up)
+    started = await client.post(f"/api/ai-mode/agents/{agent_id}/start", json={"targets": ["10.0.0.5"]})
+    assert started.status_code == 202

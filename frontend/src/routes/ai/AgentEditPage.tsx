@@ -861,6 +861,21 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                 </ul>
               </div>
             </div>
+            <div className="mt-3">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.allow_any_target ?? false}
+                  onChange={(e) => set('allow_any_target', e.target.checked)}
+                />
+                Allow any target format
+              </label>
+              <div className="mt-1 pl-6 text-xs text-fg-muted">
+                Lets this agent's MCP tools take a URL, hostname or ip:port instead of a single IP address. Web
+                tools (httpx, nuclei) need the scheme and port. Leave off for agents that should stay inside a
+                single configured network.
+              </div>
+            </div>
           </Panel>
 
           <CredentialScopePanel

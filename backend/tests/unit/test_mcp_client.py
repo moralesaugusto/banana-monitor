@@ -89,3 +89,28 @@ async def test_list_mcp_tools_pages_through_tools_and_reports_the_server(
 
     assert (listing.server_name, listing.server_version) == ("hexstrike", "6.0")
     assert [t["name"] for t in listing.tools] == ["a", "b"]
+
+
+async def test_mcp_reachable_returns_none_when_server_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "notifications/initialized":
+            return httpx.Response(202)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(custom_tools.httpx, "AsyncClient", functools.partial(real, transport=transport))
+
+    assert await custom_tools.mcp_reachable("http://mcp.local/mcp", 5) is None
+
+
+async def test_mcp_reachable_returns_reason_when_server_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(custom_tools.httpx, "AsyncClient", functools.partial(real, transport=transport))
+
+    reason = await custom_tools.mcp_reachable("http://mcp.local/mcp", 5)
+    assert reason == "ConnectError"

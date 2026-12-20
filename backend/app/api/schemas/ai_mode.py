@@ -319,6 +319,8 @@ class AgentBase(BaseModel):
     require_approval: Literal["none", "messages", "tools", "both"] = "none"
     enabled: bool = True
     allow_changes: bool = False
+    allow_any_target: bool = False
+    """Skip the single-IP target-scope check for this agent's MCP tool calls (lets web tools take a URL)."""
     credential_scope: Literal["bound", "pool", "selected"] = "bound"
     credential_scope_ids: list[int] = []
     workflow_x: float | None = None

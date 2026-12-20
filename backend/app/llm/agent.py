@@ -149,6 +149,7 @@ async def create_run(
                         "publishes": list(a.publishes),
                         "require_approval": a.require_approval,
                         "allow_changes": a.allow_changes,
+                        "allow_any_target": a.allow_any_target,
                         "llm_timeout_seconds": a.llm_timeout_seconds,
                         "max_run_minutes": a.max_run_minutes,
                         **_fallback_snapshot(fallbacks[a.name]),
