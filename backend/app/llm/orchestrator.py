@@ -701,12 +701,20 @@ async def _handle(ctx: RunContext, cfg: AgentCfg, env: Envelope) -> None:
             completion_tokens=completion_tokens,
         )
 
-        if not requested and response["choices"][0].get("finish_reason") == "length":
-            if cut_off:
-                raise LLMRequestError(f"the model's reply was cut off at {MAX_REPLY_TOKENS} tokens twice")
+        finish_length = not requested and response["choices"][0].get("finish_reason") == "length"
+        if finish_length and not cut_off:
             cut_off = True
             messages.append({"role": "user", "content": REPLY_TOO_LONG})
             continue
+        if finish_length:
+            # Cut off twice despite the reminder - common with reasoning models that spend the whole
+            # token budget on reasoning and return empty content. A by-product summary must not fail the
+            # run: keep whatever came back and finish. An empty reporter analysis falls through to the
+            # "no analysis; tables are complete" path and the fallback report, so a run that did its work
+            # stays "done" instead of flipping the whole run to "error".
+            logger.warning("ai_reply_cut_off_twice", agent=cfg.name, max_tokens=MAX_REPLY_TOKENS)
+            summary = message.get("content") or ""
+            break
         if not requested:
             summary = message.get("content") or ""
             claims_it_saved = (

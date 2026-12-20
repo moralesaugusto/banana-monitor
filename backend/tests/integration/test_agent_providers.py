@@ -172,6 +172,34 @@ async def test_run_retries_once_on_the_fallback_model_when_the_primary_call_fail
     assert run.error is None
 
 
+async def test_a_reply_cut_off_twice_does_not_fail_the_whole_run(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reasoning model that overflows the token cap twice (empty content, finish_reason 'length')
+    used to raise and flip the run to 'error', discarding findings/report that were already saved.
+    Now it ends the agent's turn with whatever came back and the run still finishes 'done'."""
+    discoverer = await _agent(client, "discoverer")
+    await client.put(f"/api/ai-mode/agents/{discoverer['id']}", json=_body(discoverer, max_iterations=4))
+
+    async def fake(**kwargs: object) -> dict:
+        return {
+            "choices": [
+                {"message": {"content": "", "reasoning": "thinking..."}, "finish_reason": "length"}
+            ]
+        }
+
+    monkeypatch.setattr("app.llm.orchestrator.call_chat_completions", fake)
+    databases = get_databases()
+    run_id = await create_run(databases, ["192.168.50.7"], dry_run=False, entry_agent="discoverer")
+    await run_agent(databases, run_id)
+
+    async with databases.app_session_factory() as session:
+        run = await session.scalar(select(AiRun).where(AiRun.id == run_id))
+    assert run is not None
+    assert run.status == "done"
+    assert run.error is None
+
+
 async def test_run_fails_normally_when_the_primary_call_fails_with_no_fallback_configured(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

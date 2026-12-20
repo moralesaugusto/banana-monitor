@@ -538,6 +538,48 @@ async def test_deleting_a_network_drops_its_devices_out_of_auto_selected_targets
 
 
 @pytest.mark.asyncio
+async def test_entry_agent_max_targets_overrides_the_global_cap(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run entered by an agent whose max_targets is set sweeps that many devices instead of the
+    global AiModeSettings.max_targets; 0 keeps the global default."""
+    await client.put("/api/ai-mode/settings", json={"enabled": True, "max_targets": 1})
+
+    async def fake_agent(databases: object, run_id: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.routes.ai_mode.run_agent", fake_agent)
+
+    network = (await client.post("/api/networks", json={"name": "lan", "cidr": "10.0.0.0/24"})).json()
+    databases = get_databases()
+    for ip in ("10.0.0.5", "10.0.0.6", "10.0.0.7"):
+        await DiscoveryService(databases).record_device_observation(
+            network_id=network["id"], ip=ip, mac=None, hostname=ip, open_ports=[22], via="test"
+        )
+
+    agents = (await client.get("/api/ai-mode/agents")).json()
+    entry = agents[0]
+    raised = {k: v for k, v in entry.items() if k != "id"} | {"max_targets": 3}
+    updated = await client.put(f"/api/ai-mode/agents/{entry['id']}", json=raised)
+    assert updated.json()["max_targets"] == 3
+
+    run = (await client.post("/api/ai-mode/runs", json={"entry_agent": entry["name"]})).json()
+    detail = (await client.get(f"/api/ai-mode/runs/{run['id']}")).json()
+    assert len(detail["targets"]) == 3  # the agent's 3 beats the global 1
+
+    async with databases.app_session_factory() as session:
+        finished = await session.get(AiRun, run["id"])
+        finished.status = "done"
+        await session.commit()
+
+    # A different entry agent with max_targets left at 0 falls back to the global cap of 1.
+    plain = agents[1]
+    run2 = (await client.post("/api/ai-mode/runs", json={"entry_agent": plain["name"]})).json()
+    detail2 = (await client.get(f"/api/ai-mode/runs/{run2['id']}")).json()
+    assert len(detail2["targets"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_model_call_timeouts_are_tunable_per_agent_and_by_default(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

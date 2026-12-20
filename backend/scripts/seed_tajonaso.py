@@ -60,6 +60,7 @@ async def _upsert_tajonaso(session, tool_names: list[str]) -> None:
         mcp_timeout_seconds=120.0,
         max_iterations=30,
         allow_any_target=True,  # web tools (httpx, nuclei) take a URL, not a bare IP - see models.py
+        max_targets=60,  # a tajonaso-entered run sweeps the whole LAN, past the global default
         subscribes=[],
         publishes=[],
         require_approval="none",

@@ -566,6 +566,17 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                   onChange={(e) => set('max_run_minutes', Number(e.target.value))}
                 />
               </label>
+              <label>
+                Targets per run (0 uses the default{aiStatus ? `: ${aiStatus.schedule.max_targets}` : ''}; counts only when this agent starts the run)
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className={inputClasses}
+                  value={draft.max_targets ?? 0}
+                  onChange={(e) => set('max_targets', Number(e.target.value))}
+                />
+              </label>
             </div>
             <div className="border-t border-line pt-3">
               <label className="flex items-center gap-2">

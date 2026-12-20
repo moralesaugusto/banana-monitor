@@ -318,8 +318,12 @@ async def _start_run_locked(payload: AiRunStart, session: AppSession) -> AiRunSu
         raise HTTPException(status_code=409, detail="An AI Mode run is already in progress")
 
     settings = await ensure_default_ai_mode_settings(session)
+    entry = payload.entry_agent or settings.schedule_entry_agent
     if not payload.dry_run:
-        await _preflight_mcp(session, payload.entry_agent or settings.schedule_entry_agent)
+        await _preflight_mcp(session, entry)
+    # The entry agent may raise (or lower) how many devices this run sweeps; 0 keeps the global default.
+    entry_agent = await session.scalar(select(AiAgent).where(AiAgent.name == entry))
+    max_targets = (entry_agent.max_targets if entry_agent else 0) or settings.max_targets
     targets = payload.targets
     new_cursor: int | None = None
     if not targets:
@@ -327,12 +331,12 @@ async def _start_run_locked(payload: AiRunStart, session: AppSession) -> AiRunSu
         # with no explicit targets no longer silently sticks to the same devices forever once there
         # are more than max_targets of them, and a device whose network was deleted drops out of
         # rotation along with it instead of being targeted forever.
-        targets, new_cursor = await next_targets(databases, settings.schedule_cursor, settings.max_targets)
+        targets, new_cursor = await next_targets(databases, settings.schedule_cursor, max_targets)
     if not targets and not await network_scope(session):
         raise HTTPException(
             status_code=400, detail="Nothing to look at: no devices are known and no network is configured"
         )
-    targets = targets[: settings.max_targets]
+    targets = targets[:max_targets]
 
     try:
         run_id = await create_run(databases, targets, payload.dry_run, payload.entry_agent, payload.message)

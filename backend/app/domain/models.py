@@ -720,6 +720,11 @@ class AiAgent(Base, TimestampMixin):
     a URL, hostname or ip:port passed straight through to the tool. Web tools (httpx, nuclei over HexStrike)
     need a scheme and port, which the IP-only check rejects - see internal notes. Off by default, so the
     other agents stay inside the configured-network scope; meant for an offensive agent (tajonaso)."""
+    max_targets: Mapped[int] = mapped_column(default=0)
+    """How many devices a run started with this agent as its entry agent sweeps; 0 uses
+    AiModeSettings.max_targets. Only the entry agent's value counts - a run's targets are chosen once
+    at the start (see schedule.next_targets), before any downstream agent runs - so set it on the
+    agent the run is launched with (e.g. tajonaso). See internal notes."""
     credential_scope: Mapped[str] = mapped_column(default="bound")
     """Which stored credentials the host-inspection tools may try: 'bound' (only integrations bound to
     the target host - the original behavior), 'pool' (also the credential pool) or 'selected' (also, but

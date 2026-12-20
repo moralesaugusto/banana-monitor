@@ -504,7 +504,9 @@ async def test_an_inspector_sees_what_it_already_concluded_in_the_same_run(
     assert "d1 is clean." in asked[1] and "do not repeat them" in asked[1]
 
 
-@pytest.mark.parametrize(("cut_replies", "status"), [(1, "done"), (2, "error")])
+# A reply cut off once is reminded to be brief; cut off twice, the turn ends with whatever came back
+# and the run still finishes "done" - a by-product summary must not fail a run whose work was saved.
+@pytest.mark.parametrize(("cut_replies", "status"), [(1, "done"), (2, "done")])
 async def test_an_endless_reply_is_cut_off_and_asked_again_once(
     databases, monkeypatch: pytest.MonkeyPatch, cut_replies: int, status: str
 ) -> None:

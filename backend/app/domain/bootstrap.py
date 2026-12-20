@@ -344,6 +344,9 @@ async def _seed_tajonaso(session: AsyncSession) -> None:
                 # Its web tools (httpx, nuclei over HexStrike) take a URL, not a bare IP, so it is let off
                 # the single-IP scope check - the feature exists for exactly this agent (see models.py).
                 allow_any_target=True,
+                # An offensive sweep covers the whole LAN, so when tajonaso is the run's entry agent it
+                # raises the device count past the global default (see models.py max_targets).
+                max_targets=60,
                 provider="ollama",
                 model_override="gpt-oss:20b",
                 enabled_tools=[*(t["name"] for t in tools), "save_report"],

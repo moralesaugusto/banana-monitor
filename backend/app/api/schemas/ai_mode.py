@@ -321,6 +321,8 @@ class AgentBase(BaseModel):
     allow_changes: bool = False
     allow_any_target: bool = False
     """Skip the single-IP target-scope check for this agent's MCP tool calls (lets web tools take a URL)."""
+    max_targets: int = Field(default=0, ge=0, le=100)
+    """How many devices a run entered by this agent sweeps; 0 uses the global AiModeSettings.max_targets."""
     credential_scope: Literal["bound", "pool", "selected"] = "bound"
     credential_scope_ids: list[int] = []
     workflow_x: float | None = None

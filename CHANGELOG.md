@@ -2,6 +2,15 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.11] - 2026-12-20
+
+- Fixed: a run no longer ends in error when the report's written analysis is cut off. It keeps the findings and tables already produced and falls back to a plain report, instead of throwing the whole run away.
+- The offensive agent now tries weak Windows logins on every file-sharing host it finds, as a quick first pass, and escalates a host the moment a login works, instead of reaching only one or two machines.
+
+## [1.8.10] - 2026-12-20
+
+- New: an agent can carry its own "Targets per run" count, used when a run is started with that agent (0 keeps the shared default), so an offensive sweep can cover the whole network in one pass while scheduled runs stay smaller.
+
 ## [1.8.9] - 2026-12-20
 
 - New: an agent can be allowed to aim its tools at a web address (a URL, host name or host:port), not only a single IP, so web-facing checks reach a real service. Off by default.
