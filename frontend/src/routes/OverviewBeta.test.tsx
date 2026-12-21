@@ -120,6 +120,12 @@ describe('OverviewBeta', () => {
     expect(screen.queryByText('The last run failed.')).not.toBeInTheDocument()
   })
 
+  it('lists every model when an agent overrides the one in settings', async () => {
+    ai({}, {}, [{ name: 'bellaco' }, { name: 'tajonaso', model_override: 'deepseek/deepseek-v4.1-flash' }])
+    renderPage()
+    expect(await screen.findByText(/Models: qwen3:8b, deepseek\/deepseek-v4.1-flash,/)).toBeInTheDocument()
+  })
+
   it('warns about a failed run, the god tool and an agent that uses an outside model', async () => {
     ai({}, { last_run: { id: 9, status: 'error' } }, [
       { name: 'bellaco', enabled_tools: ['god_shell'] },

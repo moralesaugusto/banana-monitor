@@ -2,6 +2,11 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.12] - 2026-12-20
+
+- Fixed: the Overview now names every model the agents actually use. When an agent runs on its own model instead of the shared default, the summary lists each one, so it no longer shows a single name that nothing ran on.
+- A host with no metrics now explains that CPU, memory and disk come from an integration that logs in to it, and links you to add one, instead of a bare empty state.
+
 ## [1.8.11] - 2026-12-20
 
 - Fixed: a run no longer ends in error when the report's written analysis is cut off. It keeps the findings and tables already produced and falls back to a plain report, instead of throwing the whole run away.

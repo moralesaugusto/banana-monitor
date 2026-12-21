@@ -76,4 +76,30 @@ describe('DeviceDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Scan all services' }))
     expect(await screen.findByText('Scan finished: 3 service(s) fingerprinted.')).toBeInTheDocument()
   })
+
+  it('points to an integration when a device has no metrics', async () => {
+    server.use(
+      http.get('/api/devices/1', () =>
+        HttpResponse.json({
+          id: 1, site_id: 1, network_id: null, hostname: null, display_name: 'pve1', primary_ip: '10.0.0.1',
+          device_type: 'other', status: 'up', managed: true, tags: [], notes: null, first_seen_at: '', last_seen_at: null,
+          addresses: [], services: [], metrics: {},
+        }),
+      ),
+      http.get('/api/services', () => HttpResponse.json([])),
+    )
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/devices/1']}>
+          <Routes>
+            <Route path="devices/:id" element={<DeviceDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('link', { name: 'Add an SSH or Proxmox integration' })).toHaveAttribute(
+      'href',
+      '/integrations',
+    )
+  })
 })

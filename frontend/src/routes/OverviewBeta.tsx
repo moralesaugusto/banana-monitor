@@ -194,6 +194,9 @@ function AiFacts() {
   const god = active.filter((a) => a.allow_changes && a.enabled_tools.includes('god_shell')).map(agentLabel)
   // An agent may have its own provider, or one to fall back to.
   const outside = [settings.llm_provider, ...active.flatMap((a) => [a.provider, a.fallback_provider])].includes('openrouter')
+  // An agent may also override the model, so the one in settings is not always the one that runs.
+  const models = Array.from(new Set(active.map((a) => a.model_override || settings.llm_model)))
+  if (models.length === 0) models.push(settings.llm_model)
   const next = !settings.enabled
     ? null
     : status.run
@@ -221,7 +224,8 @@ function AiFacts() {
         </p>
       )}
       <p className="break-words text-fg-muted">
-        Model: {settings.llm_model}, {outside ? 'with OpenRouter, so data leaves your network' : 'on your own model server'}.
+        {models.length === 1 ? 'Model' : 'Models'}: {models.join(', ')},{' '}
+        {outside ? 'with OpenRouter, so data leaves your network' : 'on your own model server'}.
         {next && ` ${next}`}
       </p>
     </div>

@@ -236,7 +236,13 @@ export function DeviceDetailPage() {
       <section className="mt-8">
         <h2 className="text-lg font-semibold text-fg">Metrics</h2>
         {Object.keys(device.metrics).length === 0 ? (
-          <p className="mt-1 text-sm text-fg-muted">No metrics reported yet.</p>
+          <p className="mt-1 text-sm text-fg-muted">
+            No metrics yet. CPU, memory and disk come from an integration that logs in to this host.{' '}
+            <Link to="/integrations" className="text-accent-strong hover:underline">
+              Add an SSH or Proxmox integration
+            </Link>{' '}
+            to collect them.
+          </p>
         ) : (
           <>
             <div className="mt-2 flex flex-wrap gap-3">
