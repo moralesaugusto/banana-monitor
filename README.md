@@ -6,7 +6,7 @@
 
 <sub>The example run that comes with Banana, at double speed. The network is invented.</sub>
 
-**[Watch the 2-minute demo](https://github.com/moralesaugusto/banana-monitor/releases/download/v1.8.12/banana-demo-overview-2min.mp4)** - a short tour of the agents, the harness, and what Banana finds. It opens and plays in your browser.
+**[Watch the 2-minute demo](https://github.com/moralesaugusto/banana-monitor/releases/download/v1.8.12/banana-demo-overview-2min.mp4)** - a short tour of the agents, the harness, and what Banana finds. The link downloads a 5 MB MP4 you can play in any video player.
 
 Monitoring tools tell you that something is down. AI can tell you what it means, but it is hard to trust an agent you cannot see. Banana does both jobs in the open: it monitors what is on your network, lets AI agents investigate it on a model you choose, and records every request they make.
 
