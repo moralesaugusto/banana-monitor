@@ -172,6 +172,26 @@ describe('AgentEditPage', () => {
     expect(screen.getAllByText('changes hosts')).toHaveLength(2) // apply_updates and god_shell
   })
 
+  it('selects and clears every tool in a category at once', async () => {
+    // Host inspection is the only fixture group with more than one tool (ssh_readonly, apply_updates),
+    // so it is the sole group showing the All/None controls.
+    const api = agentsApi([agent(1, 'bellaco', { enabled_tools: ['ssh_readonly'], allow_changes: true })])
+    const user = userEvent.setup()
+    renderAt('/ai/agents/bellaco/edit')
+
+    await screen.findByRole('checkbox', { name: /^ssh_readonly/ })
+
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByRole('checkbox', { name: /^apply_updates/ })).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.getByRole('checkbox', { name: /^ssh_readonly/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /^apply_updates/ })).not.toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.agents[0].enabled_tools).not.toEqual(expect.arrayContaining(['ssh_readonly', 'apply_updates'])))
+  })
+
   it('passes the picked provider to Load models, not just the base URL', async () => {
     agentsApi([agent(1, 'bellaco')])
     let seenProvider: string | null = null

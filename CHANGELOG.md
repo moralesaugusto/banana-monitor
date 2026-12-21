@@ -2,6 +2,10 @@
 
 What changed in each release, in short. The newest is first.
 
+## [1.8.13] - 2026-12-21
+
+- New: each tool category on an agent's edit screen has "Select all" and "Clear all", so a whole group of tools can be turned on or off in one click.
+
 ## [1.8.12] - 2026-12-20
 
 - Fixed: the Overview now names every model the agents actually use. When an agent runs on its own model instead of the shared default, the summary lists each one, so it no longer shows a single name that nothing ran on.

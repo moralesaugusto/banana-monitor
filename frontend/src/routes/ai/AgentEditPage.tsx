@@ -43,6 +43,8 @@ import { OpenRouterKeyPicker } from './OpenRouterKeyPicker'
 import { VerifyPanel } from './VerifyPanel'
 
 const CHANGING_TOOLS = ['apply_updates', 'god_shell']
+const GOD_SHELL_WARNING =
+  'This agent can run any command on every host that any pooled login opens, whatever its Stored credentials setting, with no guardrails and no approval. Turn on the god tool?'
 
 const CONNECTION_MODE_OPTIONS: { value: ConnectionMode; label: string }[] = [
   { value: 'ollama_default', label: 'Use existing Ollama setting' },
@@ -168,6 +170,20 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => {
     setSaved(false)
     setDraft({ ...draft, [key]: value })
+  }
+  // Turn a whole tool category on or off at once. god_shell still needs its own confirmation, so
+  // "select all" over a group that contains it only adds it when the user accepts that prompt.
+  const setGroupTools = (groupTools: string[], on: boolean) => {
+    let tools = groupTools
+    if (on && groupTools.includes('god_shell') && !draft.enabled_tools.includes('god_shell') && !confirm(GOD_SHELL_WARNING)) {
+      tools = groupTools.filter((t) => t !== 'god_shell')
+    }
+    set(
+      'enabled_tools',
+      on
+        ? [...draft.enabled_tools, ...tools.filter((t) => !draft.enabled_tools.includes(t))]
+        : draft.enabled_tools.filter((t) => !tools.includes(t)),
+    )
   }
   // Which radio is selected - its own state, not derived from the current field values on every
   // render: once Custom is picked, it must stay picked even if every field in it is then cleared
@@ -737,6 +753,26 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                   </span>
                 </summary>
                 <div className="mt-1 flex flex-col gap-1.5">
+                  {group.tools.length > 1 && (
+                    <div className="flex gap-3 text-xs">
+                      <button
+                        type="button"
+                        className="text-accent hover:underline disabled:opacity-40 disabled:no-underline"
+                        disabled={group.tools.every((t) => draft.enabled_tools.includes(t))}
+                        onClick={() => setGroupTools(group.tools, true)}
+                      >
+                        Select all
+                      </button>
+                      <button
+                        type="button"
+                        className="text-accent hover:underline disabled:opacity-40 disabled:no-underline"
+                        disabled={!group.tools.some((t) => draft.enabled_tools.includes(t))}
+                        onClick={() => setGroupTools(group.tools, false)}
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                  )}
                   {group.tools.map((tool) => (
                     <label key={tool} className="flex items-start gap-2">
                       <input
@@ -747,9 +783,7 @@ function AgentEditForm({ initial }: { initial: Agent | null }) {
                           if (
                             e.target.checked &&
                             tool === 'god_shell' &&
-                            !confirm(
-                              'This agent can run any command on every host that any pooled login opens, whatever its Stored credentials setting, with no guardrails and no approval. Turn on the god tool?',
-                            )
+                            !confirm(GOD_SHELL_WARNING)
                           )
                             return
                           set(
